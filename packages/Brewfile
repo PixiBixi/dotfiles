@@ -283,7 +283,6 @@ cask "gcloud-cli"
 cask "ghostty"
 cask "google-chrome"
 cask "pixibixi/tap/gopen", trusted: true
-cask "hex-fiend"
 cask "fif7y/tap/dimble", trusted: true
 cask "iterm2"
 cask "kap"
