@@ -121,7 +121,6 @@ dotfiles/
 │   ├── .ssh/config
 │   ├── .kube/switch-config.yaml
 │   ├── .config/
-│   │   ├── flameshot/            # flameshot.ini (copie)
 │   │   ├── ghostty/
 │   │   ├── git/                  # allowed_signers, ignore
 │   │   ├── mpv/                  # mpv.conf (HDR sur écran XDR)
@@ -230,19 +229,6 @@ La disposition (onglets, splits, dossiers, ID de session Claude) est sauvegardé
 | `wezterm-restore ~/.local/state/wezterm/history/layout-<date>.json` | Restaure une sauvegarde plus ancienne |
 | `wezterm-restore --dry-run` | Affiche les commandes sans rien ouvrir |
 | `wezterm-restore --no-claude` | Recrée les onglets sans relancer Claude |
-
-### Flameshot
-
-| Raccourci | Outil |
-|---|---|
-| `Cmd+Shift+4` | Flameshot, capture de zone |
-| `Cmd+Shift+5` | Natif macOS, capture de fenêtre |
-
-`flameshot.ini` est déployé en **copie** (QSettings remplace un symlink). L'étape `screenshot-hotkeys` libère `Cmd+Shift+4` côté macOS ; le raccourci est déclaré `Ctrl+Shift+'` car sous Qt macOS `Ctrl` vaut `Cmd` et sur AZERTY `4` produit `'`.
-
-```bash
-./scripts/init_mac.sh --only dotfiles screenshot-hotkeys   # Réglages Système fermés
-```
 
 ### mpv
 

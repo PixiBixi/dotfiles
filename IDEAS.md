@@ -17,7 +17,7 @@ Ranked by gain over effort:
 | `kubecolor` aliased to `kubectl` only when installed | ahmetb `.zshrc` (`has'kubecolor'`) | low |
 | A `kdebug` alias running a toolbox pod | caarlos0 `fish/config.fish` | low |
 | `--dry-run` for `init_mac.sh`: every side effect goes through one `run()` wrapper | nicknisi `install.sh` | medium |
-| `deploy_file symlink` refuses to replace a real file (warn, or back it up) instead of `ln -sf` over it. The `copy` mode stays: launchd TCC and Flameshot's QSettings need real files | caarlos0 `setup` `link()`, alrra `create_symbolic_links.sh` | medium |
+| `deploy_file symlink` refuses to replace a real file (warn, or back it up) instead of `ln -sf` over it. The `copy` mode stays: launchd TCC needs real files | caarlos0 `setup` `link()`, alrra `create_symbolic_links.sh` | medium |
 | Secrets as `op://` references resolved at runtime instead of `~/.zsh_work_secrets` | mitchellh `home-manager.nix`, twpayne `onepasswordRead` | medium |
 | Smoke-test the bootstrap in CI (`init_mac.sh --dry-run` on a macOS runner) | nicknisi devcontainer smoke test, jessfraz `nix flake check` matrix | medium, needs `--dry-run` first |
 | Pin infra CLI versions (terraform, kubectl, helm) with mise instead of unpinned Homebrew formulas | nicknisi `mise.toml` | medium |
