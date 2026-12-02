@@ -11,26 +11,40 @@ help: ## Show available targets
 
 update: update-brew update-krew-indexes update-npm update-gems update-skills update-claude-skills update-claude-plugins ## Update all (brew, krew indexes, npm, gems, skills, Claude plugins)
 
+update-brew update-krew-indexes update-npm update-gems: SHELL := /bin/bash
+
+# Stage each list next to its destination so the final rename is atomic.
+begin_package_update = set -eo pipefail; tmp=$$(mktemp "$$dest.XXXXXX"); trap 'rm -f "$$tmp"' EXIT;
+finish_package_update = chmod 644 "$$tmp"; mv -f "$$tmp" "$$dest"
+
 update-brew: ## Dump installed Homebrew packages → packages/Brewfile
 	@echo "Updating packages/Brewfile..."
-	@brew bundle dump --force --no-describe --file="$(PKGS_DIR)Brewfile"
+	@dest="$(PKGS_DIR)Brewfile"; $(begin_package_update) \
+		brew bundle dump --force --no-describe --file="$$tmp"; \
+		$(finish_package_update)
 	@echo "Done."
 
 update-krew-indexes: ## Dump custom krew indexes → packages/krew-indexes.txt (skips 'default')
-	@{ \
+	@dest="$(PKGS_DIR)krew-indexes.txt"; $(begin_package_update) \
+	{ \
 		echo '# Custom krew indexes: <name> <git url>'; \
 		echo '# brew bundle only runs `kubectl krew install <name>`, it never adds an index.'; \
 		echo '# Any Brewfile entry prefixed `<index>/` needs its index registered first.'; \
 		kubectl-krew index list | awk 'NR > 1 && $$1 != "default" {print $$1, $$2}' | sort; \
-	} > "$(PKGS_DIR)krew-indexes.txt"
+	} > "$$tmp"; \
+	$(finish_package_update)
 	@echo "Done."
 
 update-npm: ## Dump global npm packages → packages/npm.txt
-	@npm list -g --depth=0 --json 2>/dev/null | python3 -c "import json,sys; [print(k) for k in sorted(json.load(sys.stdin).get('dependencies',{})) if k != 'npm']" > "$(PKGS_DIR)npm.txt"
+	@dest="$(PKGS_DIR)npm.txt"; $(begin_package_update) \
+		npm list -g --depth=0 --json | python3 -c "import json,sys; [print(k) for k in sorted(json.load(sys.stdin).get('dependencies',{})) if k != 'npm']" > "$$tmp"; \
+		$(finish_package_update)
 	@echo "Done."
 
 update-gems: ## Dump installed gems → packages/gems.txt (skips stdlib default: gems)
-	@gem list --local 2>/dev/null | python3 -c "import re,sys; [print('{} --version {}'.format(m.group(1),v)) for line in sys.stdin for m in [re.match(r'^(\S+) \((.+)\)',line.strip())] if m for v in [m.group(2).split(',')[0].strip()] if not v.startswith('default:')]" | sort > "$(PKGS_DIR)gems.txt"
+	@dest="$(PKGS_DIR)gems.txt"; $(begin_package_update) \
+		gem list --local | python3 -c "import re,sys; [print('{} --version {}'.format(m.group(1),v)) for line in sys.stdin for m in [re.match(r'^(\S+) \((.+)\)',line.strip())] if m for v in [m.group(2).split(',')[0].strip()] if not v.startswith('default:')]" | sort > "$$tmp"; \
+		$(finish_package_update)
 	@echo "Done."
 
 update-skills: ## Fetch latest SKILL.md from upstream sources in the claude-skills clone (one commit per updated skill)

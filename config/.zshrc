@@ -114,8 +114,11 @@ _zcomp_stale=($ZSH_COMPDUMP(N.mh+24))
 if [[ -f $ZSH_COMPDUMP && -z $_zcomp_stale ]]; then
   compinit -C -d "$ZSH_COMPDUMP"
 else
-  compinit -u -d "$ZSH_COMPDUMP"
-  { zcompile "$ZSH_COMPDUMP" } &!
+  # -D after -d bypasses the existing dump even when its file count matches.
+  if compinit -u -d "$ZSH_COMPDUMP" -D && compdump; then
+    zcompile "$ZSH_COMPDUMP.$$.zwc" "$ZSH_COMPDUMP" &&
+      mv -f "$ZSH_COMPDUMP.$$.zwc" "$ZSH_COMPDUMP.zwc"
+  fi
 fi
 unset _zcomp_stale
 zcomp-rebuild() { rm -f "$ZSH_COMPDUMP"{,.zwc} && exec zsh }

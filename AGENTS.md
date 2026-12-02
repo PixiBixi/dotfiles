@@ -140,10 +140,10 @@ Rule of thumb: `~/.claude/skills/<name>` being a **symlink** means the `claude-s
 
 `.github/workflows/weekly-software-check.yml` runs every Monday (`0 8 * * 1` UTC) to validate that `packages/Brewfile` entries still exist. Two jobs:
 
-- `check-brew`: validates formulas (`brew info`) and casks (via `formulae.brew.sh` API, since casks aren't installable on the Linux runner); tap formulas (`owner/tap/name`) are skipped. Emits the pruned Brewfile as an artifact.
+- `check-brew`: validates formulas and casks against the public `formulae.brew.sh` indexes. Entries missing from the indexes are removed only if the individual API endpoint returns HTTP 404. Tap-qualified entries (`owner/tap/name`) are skipped. Emits the pruned Brewfile as an artifact.
 - `create-pr`: applies the removals and opens a PR if anything changed.
 
-Homebrew is cached between runs; `concurrency: weekly-software-check` prevents overlapping runs.
+`concurrency: weekly-software-check` prevents overlapping runs.
 
 ## Pre-commit Hooks
 
