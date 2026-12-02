@@ -26,13 +26,13 @@ update-brew: ## Dump installed Homebrew packages → packages/Brewfile
 
 update-krew-indexes: ## Dump custom krew indexes → packages/krew-indexes.txt (skips 'default')
 	@dest="$(PKGS_DIR)krew-indexes.txt"; $(begin_package_update) \
-	{ \
-		echo '# Custom krew indexes: <name> <git url>'; \
-		echo '# brew bundle only runs `kubectl krew install <name>`, it never adds an index.'; \
-		echo '# Any Brewfile entry prefixed `<index>/` needs its index registered first.'; \
-		kubectl-krew index list | awk 'NR > 1 && $$1 != "default" {print $$1, $$2}' | sort; \
-	} > "$$tmp"; \
-	$(finish_package_update)
+		{ \
+			echo '# Custom krew indexes: <name> <git url>'; \
+			echo '# brew bundle only runs `kubectl krew install <name>`, it never adds an index.'; \
+			echo '# Any Brewfile entry prefixed `<index>/` needs its index registered first.'; \
+			kubectl-krew index list | awk 'NR > 1 && $$1 != "default" {print $$1, $$2}' | sort; \
+		} > "$$tmp"; \
+		$(finish_package_update)
 	@echo "Done."
 
 update-npm: ## Dump global npm packages → packages/npm.txt
