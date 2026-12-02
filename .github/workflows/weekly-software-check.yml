@@ -4,9 +4,13 @@ on:
   schedule:
     - cron: '0 8 * * 1' # Every Monday at 08:00 UTC
   workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/weekly-software-check.yml
+      - packages/Brewfile
 
 concurrency:
-  group: weekly-software-check
+  group: weekly-software-check-${{ github.event.pull_request.number || 'maintenance' }}
   cancel-in-progress: false
 
 permissions: {}
@@ -24,95 +28,74 @@ jobs:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Cache Homebrew
-        id: cache-homebrew
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: /home/linuxbrew/.linuxbrew
-          key: homebrew-${{ runner.os }}-v1
-
-      - name: Install Homebrew
-        if: steps.cache-homebrew.outputs.cache-hit != 'true'
+      - name: Validate Homebrew packages
         run: |
-          NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+          python3 - <<'PYTHON'
+          import json
+          import re
+          from pathlib import Path
+          from urllib.error import HTTPError, URLError
+          from urllib.parse import quote
+          from urllib.request import urlopen
 
-      - name: Add Homebrew to PATH
-        run: echo "/home/linuxbrew/.linuxbrew/bin" >> "$GITHUB_PATH"
+          api = "https://formulae.brew.sh/api"
+          known = {}
+          for kind, resource, name_key, alias_keys in (
+              ("brew", "formula", "name", ("aliases", "oldnames")),
+              ("cask", "cask", "token", ("old_tokens",)),
+          ):
+              with urlopen(f"{api}/{resource}.json", timeout=30) as response:
+                  entries = json.load(response)
+              if not isinstance(entries, list) or not entries:
+                  raise ValueError(f"Unexpected Homebrew {resource} index")
+              names = {entry[name_key] for entry in entries}
+              for entry in entries:
+                  for key in alias_keys:
+                      names.update(entry.get(key, []))
+              known[kind] = names
 
-      - name: Update Homebrew
-        run: brew update --quiet
+          brewfile = Path("packages/Brewfile")
+          kept = []
+          removed = []
+          for line in brewfile.read_text().splitlines(keepends=True):
+              match = re.match(r'^\s*(brew|cask)\s+"([^"]+)"', line)
+              if match:
+                  kind, name = match.groups()
+                  if "/" not in name and name not in known[kind]:
+                      resource = "formula" if kind == "brew" else "cask"
+                      url = f"{api}/{resource}/{quote(name, safe='')}.json"
+                      try:
+                          with urlopen(url, timeout=15):
+                              pass
+                      except HTTPError as error:
+                          if error.code == 404:
+                              print(f"::warning::Removed unavailable {resource}: {name}")
+                              removed.append(f"{kind}: {name}\n")
+                              continue
+                          print(f"::warning::Keeping {name}: HTTP {error.code}")
+                      except (URLError, TimeoutError) as error:
+                          print(f"::warning::Keeping {name}: {error}")
+              kept.append(line)
 
-      - name: Validate formulas
-        run: |
-          removed=()
-          while IFS= read -r line; do
-            formula=$(echo "$line" | sed 's/^brew "\([^"]*\)".*/\1/')
-
-            # Skip tap formulas (owner/tap/name): may be macOS-only even if tap loads
-            if [[ "$formula" == *"/"* ]]; then
-              echo "Skipping tap formula (platform check skipped): $formula"
-              continue
-            fi
-
-            # A transient brew failure once dropped a live formula (yarn):
-            # retry, and remove only when the API confirms a 404.
-            ok=false
-            for _ in 1 2 3; do
-              if err=$(brew info "$formula" 2>&1 >/dev/null); then ok=true; break; fi
-              sleep 5
-            done
-            if [[ "$ok" == false ]]; then
-              code=$(curl -sS -o /dev/null -w '%{http_code}' "https://formulae.brew.sh/api/formula/${formula}.json" || true)
-              if [[ "$code" != "404" ]]; then
-                echo "::warning::brew info failed for $formula but API answered $code, keeping it: $err"
-                continue
-              fi
-              echo "::warning::Invalid formula: $formula ($err)"
-              removed+=("$formula")
-              # Use # as sed delimiter to avoid clashes with / in formula names
-              escaped=$(printf '%s\n' "$formula" | sed 's/[[\.*^$()+?{|#]/\\&/g')
-              sed -i "\#^brew \"${escaped}\"#d" packages/Brewfile
-            fi
-          done < <(grep '^brew "' packages/Brewfile)
-
-          printf '%s\n' "${removed[@]}" > removed_formulas.txt
-
-      - name: Validate casks
-        run: |
-          removed=()
-          while IFS= read -r line; do
-            cask=$(echo "$line" | sed 's/^cask "\([^"]*\)".*/\1/')
-
-            # Skip tap casks (owner/tap/name): not available on formulae.brew.sh
-            if [[ "$cask" == *"/"* ]]; then
-              echo "Skipping tap cask (platform check skipped): $cask"
-              continue
-            fi
-
-            if ! curl -fsSL "https://formulae.brew.sh/api/cask/${cask}.json" > /dev/null 2>&1; then
-              echo "::warning::Invalid cask: $cask"
-              removed+=("$cask")
-              escaped=$(printf '%s\n' "$cask" | sed 's/[[\.*^$()+?{|#]/\\&/g')
-              sed -i "\#^cask \"${escaped}\"#d" packages/Brewfile
-            fi
-          done < <(grep '^cask "' packages/Brewfile || true)
-
-          printf '%s\n' "${removed[@]}" >> removed_formulas.txt
+          if removed:
+              brewfile.write_text("".join(kept))
+          Path("removed_packages.txt").write_text("".join(removed))
+          PYTHON
 
       - name: Write job summary
         run: |
           {
-            echo "### Brew formulas & casks (Linux formulas only)"
-            if [ -s removed_formulas.txt ]; then
+            echo "### Homebrew formulas and casks"
+            if [ -s removed_packages.txt ]; then
               echo "Removed (no longer available):"
               echo '```'
-              cat removed_formulas.txt
+              cat removed_packages.txt
               echo '```'
             else
               echo "All formulas and casks valid ✓"
             fi
             echo ""
-            echo "> Tap formulas and tap casks (\`owner/tap/name\`) are skipped: platform-specific."
+            echo "> Tap-qualified entries (\`owner/tap/name\`) are skipped."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload results
@@ -122,10 +105,11 @@ jobs:
           retention-days: 1
           path: |
             packages/Brewfile
-            removed_formulas.txt
+            removed_packages.txt
 
   # ── PR ────────────────────────────────────────────────────────────────────
   create-pr:
+    if: github.event_name != 'pull_request'
     needs: [check-brew]
     runs-on: ubuntu-26.04
     permissions:
@@ -152,17 +136,17 @@ jobs:
           {
             echo "## Weekly software validity check"
             echo ""
-            echo "### Brew formulas & casks (Linux formulas only)"
-            if [ -s /tmp/brew-results/removed_formulas.txt ]; then
+            echo "### Homebrew formulas and casks"
+            if [ -s /tmp/brew-results/removed_packages.txt ]; then
               echo "Removed (no longer available):"
               echo '```'
-              cat /tmp/brew-results/removed_formulas.txt
+              cat /tmp/brew-results/removed_packages.txt
               echo '```'
             else
               echo "All formulas and casks valid ✓"
             fi
             echo ""
-            echo "> Tap formulas and tap casks (\`owner/tap/name\`) are skipped: too platform-specific to validate on Linux."
+            echo "> Tap-qualified entries (\`owner/tap/name\`) are skipped."
           } > /tmp/pr_body.txt
 
       - name: Create pull request
@@ -170,7 +154,7 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           branch: chore/weekly-software-check
-          commit-message: "chore: remove invalid brew formulas"
+          commit-message: "chore: remove unavailable Homebrew packages"
           title: "chore: weekly software validity check"
           body-path: /tmp/pr_body.txt
           add-paths: packages/Brewfile
