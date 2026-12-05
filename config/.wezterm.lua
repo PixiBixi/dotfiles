@@ -296,6 +296,46 @@ local function split_ops(_, pane)
     pane:split { direction = dim.pixel_width >= dim.pixel_height and 'Right' or 'Bottom', args = ops_cmd }
 end
 
+-- Claude in a favourite repo (LEADER c: split, LEADER C: new tab). Secrets sourced like ops does.
+-- The repo list stays out of this public repo: one path per line in ~/.config/claude/fav-repos.
+local FAV_REPOS_FILE = wezterm.home_dir .. '/.config/claude/fav-repos'
+local claude_cmd = { 'zsh', '-lic', '[[ -n $JIRA_API_TOKEN || ! -f ~/.zsh_work_secrets ]] || source ~/.zsh_work_secrets; claude' }
+
+local function pick_repo(in_tab)
+  return wezterm.action_callback(function(win, cur_pane)
+    local choices = {}
+    for line in (read_file(FAV_REPOS_FILE) or ''):gmatch('[^\n]+') do
+        local path = line:gsub('^~', wezterm.home_dir)
+        if not path:match('^%s*#') then
+            table.insert(choices, { id = path, label = path:gsub('/$', ''):match('[^/]+$') })
+        end
+    end
+    if #choices == 0 then
+        win:toast_notification('WezTerm', 'No repo in ' .. FAV_REPOS_FILE, nil, 4000)
+        return
+    end
+    win:perform_action(wezterm.action.InputSelector {
+        title = 'Claude in…',
+        fuzzy = false,
+        choices = choices,
+        action = wezterm.action_callback(function(window, pane, id)
+            if not id then return end
+            -- cd inside the command: the spawn cwd gets replaced by the current pane's.
+            local cmd = { 'zsh', '-lic', 'cd ' .. wezterm.shell_quote_arg(id) .. ' && ' .. claude_cmd[3] }
+            if in_tab then
+                window:perform_action(wezterm.action.SpawnCommandInNewTab { args = cmd }, pane)
+            else
+                local dim = pane:get_dimensions()
+                window:perform_action(wezterm.action.SplitPane {
+                    direction = dim.pixel_width >= dim.pixel_height and 'Right' or 'Down',
+                    command = { args = cmd },
+                }, pane)
+            end
+        end),
+    }, cur_pane)
+  end)
+end
+
 config.keys = {
     { key = 'm', mods = 'CMD', action = wezterm.action.DisableDefaultAssignment },
     { key = 'f', mods = 'CMD|CTRL', action = wezterm.action.ToggleFullScreen },
@@ -318,6 +358,8 @@ config.keys = {
     { key = 'w', mods = 'LEADER', action = wezterm.action.CloseCurrentPane { confirm = true } },
     { key = 'o', mods = 'LEADER', action = wezterm.action_callback(split_ops) },
     { key = 'O', mods = 'LEADER|SHIFT', action = wezterm.action.SpawnCommandInNewTab { args = ops_cmd } },
+    { key = 'c', mods = 'LEADER', action = pick_repo(false) },
+    { key = 'C', mods = 'LEADER|SHIFT', action = pick_repo(true) },
     -- Broadcast one line (plus Enter) to every pane of the current tab
     { key = 'b', mods = 'LEADER', action = wezterm.action.PromptInputLine {
         description = 'Broadcast to all panes in tab',
