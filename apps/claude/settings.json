@@ -167,7 +167,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "rtk hook claude",
+            "command": "$HOME/.claude/hooks/rtk-rewrite.sh",
             "timeout": 10
           }
         ]
