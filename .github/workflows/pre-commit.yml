@@ -31,6 +31,6 @@ jobs:
       - name: Run hooks on all files
         uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2 # v3.1.2
         with:
-          prek-version: 'v0.5.12'
+          prek-version: 'v0.6.0'
           # The action skips verification for versions missing from its bundled checksums: bump with prek-version.
-          sha256: '646c2172a9c8e3b4b33ec803fd027d679ee3319db35a20b53dd2a206f8a15763'
+          sha256: '90306caeeb22da633a36fc4c4d9a1f7eda1fe52fc3f980c6697533ed608ec5b5'
