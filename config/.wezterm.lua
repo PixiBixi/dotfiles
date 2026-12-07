@@ -316,7 +316,7 @@ local function pick_repo(in_tab)
     end
     win:perform_action(wezterm.action.InputSelector {
         title = 'Claude in…',
-        fuzzy = false,
+        fuzzy = true,
         choices = choices,
         action = wezterm.action_callback(function(window, pane, id)
             if not id then return end
