@@ -297,7 +297,8 @@ local function split_ops(_, pane)
 end
 
 -- Claude in a favourite repo (LEADER c: split, LEADER C: new tab). Secrets sourced like ops does.
--- The repo list stays out of this public repo: one path per line in ~/.config/claude/fav-repos.
+-- The repo list stays out of this public repo: one path per line in ~/.config/claude/fav-repos,
+-- optionally followed by an alias shown instead of the basename (`~/git/x/ansible  ansible-ssp`).
 local FAV_REPOS_FILE = wezterm.home_dir .. '/.config/claude/fav-repos'
 local claude_cmd = { 'zsh', '-lic', '[[ -n $JIRA_API_TOKEN || ! -f ~/.zsh_work_secrets ]] || source ~/.zsh_work_secrets; claude' }
 
@@ -305,9 +306,11 @@ local function pick_repo(in_tab)
   return wezterm.action_callback(function(win, cur_pane)
     local choices = {}
     for line in (read_file(FAV_REPOS_FILE) or ''):gmatch('[^\n]+') do
-        local path = line:gsub('^~', wezterm.home_dir)
-        if not path:match('^%s*#') then
-            table.insert(choices, { id = path, label = path:gsub('/$', ''):match('[^/]+$') })
+        local raw, alias = line:match('^%s*(%S+)%s*(.-)%s*$')
+        if raw and not raw:match('^#') then
+            local path = raw:gsub('^~', wezterm.home_dir)
+            local label = alias ~= '' and alias or path:gsub('/$', ''):match('[^/]+$')
+            table.insert(choices, { id = path, label = label })
         end
     end
     if #choices == 0 then
