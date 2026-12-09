@@ -119,10 +119,11 @@ if [[ -f "$transcript" ]]; then
     [[ -n "$renamed" ]] && session="$renamed"
 fi
 
-# A ticket key becomes an OSC 8 link when CLAUDE_STATUSLINE_TICKET_URL (browse URL prefix) is set.
+# The first ticket key in the name becomes an OSC 8 link when CLAUDE_STATUSLINE_TICKET_URL (browse URL prefix) is set.
 label="$session"
-if [[ -n "${CLAUDE_STATUSLINE_TICKET_URL:-}" && "$session" =~ ^[A-Z][A-Z0-9]+-[0-9]+$ ]]; then
-    label="${ESC}]8;;${CLAUDE_STATUSLINE_TICKET_URL}${session}${ESC}\\${session}${ESC}]8;;${ESC}\\"
+if [[ -n "${CLAUDE_STATUSLINE_TICKET_URL:-}" && "$session" =~ (^|[^A-Za-z0-9])([A-Z][A-Z0-9]+-[0-9]+)([^0-9]|$) ]]; then
+    key="${BASH_REMATCH[2]}"
+    label="${session/"$key"/${ESC}]8;;${CLAUDE_STATUSLINE_TICKET_URL}${key}${ESC}\\${key}${ESC}]8;;${ESC}\\}"
 fi
 
 # Identity: mark, session, branch, model and effort.
