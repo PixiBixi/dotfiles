@@ -50,15 +50,18 @@ cmd_list() {
         } as $kinds
         | [$panes[]
             | (.pane_id | tostring) as $id
-            | select($states[$id] and $kinds[$states[$id].state])
-            | $states[$id] as $st | $kinds[$st.state] as $k
-            | (.cwd | sub("^file://[^/]*"; "") | sub("/$"; "")) as $path
+            # No state file yet (no hook event since the hooks landed): guess from the title glyph.
+            | ($states[$id] // (.title | if startswith("✳ ") then {state: "idle"}
+                elif test("^[^ -~]+ ") then {state: "running"} else null end)) as $st
+            | select($st and $kinds[$st.state])
+            | $kinds[$st.state] as $k
+            | ((.cwd // "") | sub("^file://[^/]*"; "") | sub("/$"; "")) as $path
             | ($path | split("/") | last) as $repo
             | (.title | sub("^[^ -~]+\\s+"; "") | if . == "claude" then "claude:" + $repo else . end) as $title
             | ($title | capture("(?:^|[^A-Za-z0-9])(?<key>[A-Z][A-Z0-9]+-[0-9]+)(?:[^0-9]|$)").key // "") as $ticket
             | {rank: $k.rank, ts: ($st.ts // 0), line: ([
                 .tab_id, .pane_id, ($path | sub("^" + $home; "~")),
-                "\(c($k.color; "\($k.glyph) \($k.label | pad(8))"))  \(c("38;2;86;95;137"; ($now - ($st.ts // $now)) | age | lpad(6)))  \(c("38;2;122;162;247"; $repo | pad(20)))  \(if $ticket != "" and $url != "" then $title | sub($ticket; "\u001b]8;;\($url)\($ticket)\u001b\\\u001b[4m\($ticket)\u001b[24m\u001b]8;;\u001b\\") else $title end)",
+                "\(c($k.color; "\($k.glyph) \($k.label | pad(8))"))  \(c("38;2;86;95;137"; if $st.ts then $now - $st.ts | age else "?" end | lpad(6)))  \(c("38;2;122;162;247"; $repo | pad(20)))  \(if $ticket != "" and $url != "" then $title | sub($ticket; "\u001b]8;;\($url)\($ticket)\u001b\\\u001b[4m\($ticket)\u001b[24m\u001b]8;;\u001b\\") else $title end)",
                 $ticket
               ] | map(tostring) | join("\t"))}]
         | sort_by(.rank, .ts)[] | .line'

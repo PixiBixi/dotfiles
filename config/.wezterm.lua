@@ -36,7 +36,7 @@ local function claude_pane_data()
     local live = {}
     for _, w in ipairs(mux.all_windows()) do
         for _, t in ipairs(w:tabs()) do
-            for _, p in ipairs(t:panes()) do live[tostring(p:pane_id())] = true end
+            for _, p in ipairs(t:panes()) do live[tostring(p:pane_id())] = p:get_title() end
         end
     end
     local states = {}
@@ -51,6 +51,13 @@ local function claude_pane_data()
                 f:close()
                 if ok and data.state then states[id] = { state = data.state, ts = data.ts or 0 } end
             end
+        end
+    end
+    -- No state file yet (no hook event since the hooks landed): guess from the title glyph.
+    for id, title in pairs(live) do
+        if not states[id] then
+            local glyph = title:match('^([\128-\255]+)%s')
+            if glyph then states[id] = { state = glyph == '✳' and 'idle' or 'running' } end
         end
     end
     return states
