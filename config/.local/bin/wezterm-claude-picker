@@ -5,18 +5,27 @@
 #
 # Usage: wezterm-claude-picker         (open the picker)
 #        wezterm-claude-picker list    (internal: list lines, tab_id \t pane_id \t path \t display \t ticket)
-# A ticket key in the session name links to CLAUDE_STATUSLINE_TICKET_URL, as in the statusline.
+#        wezterm-claude-picker fetch K (internal: cache the fields of ticket K via jira-cli)
+#        wezterm-claude-picker ticket K (internal: footer with the cached details of ticket K)
+# A ticket key in the session name links to CLAUDE_STATUSLINE_TICKET_URL, as in the statusline,
+# and shows its Jira status and summary, cached TICKET_TTL seconds and refreshed in the background.
 set -euo pipefail
 
 # Absolute paths: the WezTerm GUI may run with a minimal PATH.
 FZF=/opt/homebrew/bin/fzf
 WEZTERM=/opt/homebrew/bin/wezterm
 JQ=/opt/homebrew/bin/jq
-CURL=/usr/bin/curl
 SELF="${BASH_SOURCE[0]}"
 PANE_PICKER="$(dirname "$SELF")/wezterm-pane-picker"
 STATE_DIR="${HOME}/.local/state/claude-panes"
 REFRESH_SECONDS=1
+# Bump the version when the cached fields change, so old entries are fetched again.
+TICKET_DIR="${HOME}/.cache/wezterm-claude-picker/tickets-v5"
+FOOTER_PERCENT=50
+COMMENTS=3
+TICKET_TTL=300
+# Where JIRA_API_TOKEN lives when the GUI environment lacks it (sourced by zsh, never by this script).
+JIRA_ENV_FILE="${JIRA_ENV_FILE:-${HOME}/.zsh_work_secrets}"
 
 # Launched from the WezTerm GUI, ~/.zshenv (where the URL lives, off this public repo) was never read.
 if [[ -z "${CLAUDE_STATUSLINE_TICKET_URL:-}" ]]; then
@@ -24,9 +33,154 @@ if [[ -z "${CLAUDE_STATUSLINE_TICKET_URL:-}" ]]; then
 fi
 export CLAUDE_STATUSLINE_TICKET_URL
 
+# A lock per key keeps the 1s reload from stacking fetches; a failed fetch retries once the lock is stale.
+refresh_tickets() {
+    local key file lock now
+    now="$(date +%s)"
+    mkdir -p "$TICKET_DIR"
+    for key in "$@"; do
+        file="${TICKET_DIR}/${key}.json"
+        lock="${TICKET_DIR}/${key}.lock"
+        if [[ -f "$file" ]] && ((now - $(/usr/bin/stat -f %m "$file") < TICKET_TTL)); then continue; fi
+        if [[ -d "$lock" ]] && ((now - $(/usr/bin/stat -f %m "$lock") < 60)); then continue; fi
+        rm -rf "$lock" && mkdir "$lock" 2> /dev/null || continue
+        "$SELF" fetch "$key" < /dev/null > /dev/null 2>&1 &
+    done
+}
+
+# ADF (Jira Cloud v3 rich text) to Markdown, rendered later by glow. Unknown nodes keep their text.
+# shellcheck disable=SC2016 # jq program, not shell
+ADF_TO_MD='
+def inl: if .type == "text" then
+        reduce (.marks // [])[] as $m (.text;
+            if $m.type == "strong" then "**\(.)**"
+            elif $m.type == "em" then "*\(.)*"
+            elif $m.type == "code" then "`\(.)`"
+            elif $m.type == "strike" then "~~\(.)~~"
+            elif $m.type == "link" then "[\(.)](\($m.attrs.href))"
+            else . end)
+    elif .type == "hardBreak" then "  \n"
+    elif .type == "mention" then "**\(.attrs.text // "@?")**"
+    elif .type == "emoji" then (.attrs.text // .attrs.shortName // "")
+    elif .type | IN("inlineCard", "blockCard") then (.attrs.url // "")
+    elif .type == "status" then "`\(.attrs.text)`"
+    elif .type == "date" then (.attrs.timestamp | tonumber / 1000 | strftime("%Y-%m-%d"))
+    elif .content then .content | map(inl) | join("")
+    else "" end;
+def cell: (.content // []) | map((.content // []) | map(inl) | join("")) | join(" ") | gsub("\\|"; "\\\\|") | gsub("\n"; " ");
+def blk($ind):
+    if .type == "paragraph" then $ind + ((.content // []) | map(inl) | join("")) + "\n\n"
+    elif .type == "heading" then "**" + ((.content // []) | map(inl) | join("")) + "**\n\n"
+    elif .type | IN("bulletList", "orderedList") then
+        .type as $t
+        | (.content | to_entries | map(
+            (if $t == "orderedList" then "\(.key + 1). " else "- " end) as $b
+            | .value.content | to_entries | map(
+                if .key == 0 and .value.type == "paragraph" then $ind + $b + ((.value.content // []) | map(inl) | join("")) + "\n"
+                else .value | blk($ind + "   ") | sub("\n\n$"; "\n") end) | join("")) | join(""))
+        + (if $ind == "" then "\n" else "" end)
+    elif .type == "codeBlock" then "```\(.attrs.language // "")\n" + ((.content // []) | map(.text // "") | join("")) + "\n```\n\n"
+    elif .type | IN("blockquote", "panel") then (.content | map(blk("")) | join("") | sub("\n+$"; "") | split("\n") | map("> " + .) | join("\n")) + "\n\n"
+    elif .type == "rule" then "---\n\n"
+    elif .type == "table" then
+        (.content | to_entries | map(
+            "| " + (.value.content | map(cell) | join(" | ")) + " |\n"
+            + (if .key == 0 then "|" + (.value.content | map("---|") | join("")) + "\n" else "" end)) | join("")) + "\n"
+    elif .type | IN("mediaSingle", "mediaGroup") then "*[image]*\n\n"
+    elif .content then .content | map(blk($ind)) | join("")
+    else inl end;
+def md: if type == "object" then blk("") | sub("\n+$"; "") elif type == "string" then . else "" end;
+'
+
+cmd_fetch() {
+    local key="$1" raw tmp
+    [[ "$key" =~ ^[A-Z][A-Z0-9]+-[0-9]+$ ]] || return 1
+    raw="$(/bin/zsh -c '[[ -n "${JIRA_API_TOKEN:-}" || ! -f "$1" ]] || source "$1"; exec /opt/homebrew/bin/jira issue view "$2" --raw' \
+        _ "$JIRA_ENV_FILE" "$key")"
+    [[ -n "$raw" ]] || return 1
+    tmp="$(mktemp "${TICKET_DIR}/.${key}.XXXXXX")"
+    "$JQ" -c --argjson n "$COMMENTS" "$ADF_TO_MD"'
+        .fields | {
+            summary, status: .status.name, category: .status.statusCategory.key,
+            type: .issuetype.name, priority: .priority.name,
+            assignee: (.assignee.displayName // "non assigné"), reporter: .reporter.displayName,
+            parent: .parent.key, parent_summary: .parent.fields.summary, updated,
+            sprint: ([to_entries[] | select(.key | startswith("customfield_")) | .value
+                | select(type == "array" and length > 0 and (.[0] | type == "object") and (.[0] | has("state")))][0][-1].name // null),
+            description: (.description | md),
+            comments: [(.comment.comments // [])[-$n:][] | {author: .author.displayName, created, body: (.body | md)}]
+        }' <<< "$raw" > "$tmp" && [[ -s "$tmp" ]] && mv -f "$tmp" "${TICKET_DIR}/${key}.json" || rm -f "$tmp"
+    rmdir "${TICKET_DIR}/${key}.lock" 2> /dev/null || true
+}
+
+# A section title drawn here (glow would print its "##"), then its Markdown rendered by glow.
+section() {
+    local title="$1" filter="$2" md
+    md="$("$JQ" -r "$filter" "$file")"
+    [[ -n "$md" ]] || return 0
+    printf '\n  \033[1;38;2;122;162;247m%s\033[0m \033[38;2;59;66;97m%s\033[0m\n' "$title" \
+        "$(printf '%*s' "$((width - ${#title} - 3))" '' | sed 's/ /─/g')"
+    # glow pads every line with styled spaces: strip them so cat -s squeezes the blank runs.
+    /opt/homebrew/bin/glow -s dark -w "$width" - <<< "$md" 2> /dev/null \
+        | sed -E $'s/(\x1b\\[[0-9;]*m| )+$//' | sed -e '/./,$!d' | cat -s
+}
+
+# Rendering takes ~200ms (jq, glow): keep it per ticket and terminal size until the ticket changes.
+cmd_ticket() {
+    local key="${1:-}" cache
+    [[ -n "$key" ]] || return 0
+    file="${TICKET_DIR}/${key}.json"
+    if [[ ! -f "$file" ]]; then
+        printf '  \033[38;2;86;95;137m%s : chargement...\033[0m\n' "$key"
+        return 0
+    fi
+    cache="${TICKET_DIR}/${key}.${FZF_COLUMNS:-0}x${FZF_LINES:-0}.ansi"
+    if [[ ! "$cache" -nt "$file" ]]; then
+        # head cuts a long ticket short, which pipefail reports as a failure: judge the output instead.
+        render_ticket "$key" > "${cache}.$$" || true
+        if [[ -s "${cache}.$$" ]]; then mv -f "${cache}.$$" "$cache"; else rm -f "${cache}.$$"; fi
+    fi
+    cat "$cache"
+}
+
+render_ticket() {
+    local key="$1" width lines
+    # The list column is what the 65% preview leaves; render to it and cap the height.
+    width=$((${FZF_COLUMNS:-120} * 35 / 100 - 2))
+    width=$((width > 30 ? width : 30))
+    lines=$((${FZF_LINES:-40} * FOOTER_PERCENT / 100 - 1))
+    {
+        # Header: fixed-width fields, styled here; glow only renders the free text below.
+        "$JQ" -r --arg key "$key" '
+            def c($code; $s): "\u001b[\($code)m\($s)\u001b[0m";
+            def dim: c("38;2;86;95;137"; .);
+            def badge($cat): c(({done: "1;38;2;26;27;38;48;2;158;206;106", indeterminate: "1;38;2;26;27;38;48;2;125;207;255"}[$cat] // "1;38;2;26;27;38;48;2;169;177;214"); " \(.) ");
+            "  " + c("1;38;2;122;162;247"; $key) + "  " + (.category as $k | .status | badge($k)) + "  " + ([.type, .priority] | map(select(.)) | join(" / ") | dim),
+              "  " + c("1;38;2;192;202;245"; .summary),
+              "",
+              "  " + ("Assigné " | dim) + .assignee + ("   Reporter " | dim) + (.reporter // "-"),
+              "  " + ("Sprint  " | dim) + (.sprint // "-") + ("   MAJ " | dim) + (.updated | .[0:16] | sub("T"; " ")),
+              (if .parent then "  " + ("Parent  " | dim) + c("38;2;122;162;247"; .parent) + " " + (.parent_summary // "") else empty end)
+        ' "$file"
+        section "Description" '.description'
+        section "Commentaires" '.comments | reverse | map("**\(.author)** *\(.created | .[0:16] | sub("T"; " "))*\n\n\(.body)") | join("\n\n---\n\n")'
+    } | head -n "$((lines > 10 ? lines : 10))"
+}
+
 cmd_list() {
-    local panes states
+    local panes states tickets
     panes="$("$WEZTERM" cli list --format json)"
+    # shellcheck disable=SC2046 # one key per word
+    refresh_tickets $("$JQ" -r '[.[].title | scan("(?:^|[^A-Za-z0-9])([A-Z][A-Z0-9]+-[0-9]+)(?![0-9])")[0]] | unique[]' <<< "$panes")
+    tickets="$(
+        shopt -s nullglob
+        files=("$TICKET_DIR"/*.json)
+        if ((${#files[@]})); then
+            "$JQ" -n '[inputs | {key: (input_filename | capture("(?<k>[^/]+)\\.json$").k), value: .}] | from_entries' "${files[@]}"
+        else
+            echo '{}'
+        fi
+    )"
     states="$(
         shopt -s nullglob
         files=("$STATE_DIR"/*.json)
@@ -36,12 +190,12 @@ cmd_list() {
             echo '{}'
         fi
     )"
-    "$JQ" -r -n --argjson panes "$panes" --argjson states "$states" \
+    "$JQ" -r -n --argjson panes "$panes" --argjson states "$states" --argjson tickets "$tickets" \
         --arg home "$HOME" --argjson now "$(date +%s)" --arg url "$CLAUDE_STATUSLINE_TICKET_URL" '
         def c($code; $s): "\u001b[\($code)m\($s)\u001b[0m";
         def pad($n): tostring | . + (" " * ([$n - length, 0] | max));
         def lpad($n): tostring | (" " * ([$n - length, 0] | max)) + .;
-        def age: if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m"
+        def age: if . < 60 then "<1m" elif . < 3600 then "\(. / 60 | floor)m"
             else "\(. / 3600 | floor)h\(. % 3600 / 60 | floor | tostring | if length < 2 then "0" + . else . end)" end;
         {
             waiting: {rank: 1, glyph: "✋", label: "attend", color: "38;2;247;118;142"},
@@ -61,38 +215,56 @@ cmd_list() {
             | ($title | capture("(?:^|[^A-Za-z0-9])(?<key>[A-Z][A-Z0-9]+-[0-9]+)(?:[^0-9]|$)").key // "") as $ticket
             | {rank: $k.rank, ts: ($st.ts // 0), line: ([
                 .tab_id, .pane_id, ($path | sub("^" + $home; "~")),
-                "\(c($k.color; "\($k.glyph) \($k.label | pad(8))"))  \(c("38;2;86;95;137"; if $st.ts then $now - $st.ts | age else "?" end | lpad(6)))  \(c("38;2;122;162;247"; $repo | pad(20)))  \(if $ticket != "" and $url != "" then $title | sub($ticket; "\u001b]8;;\($url)\($ticket)\u001b\\\u001b[4m\($ticket)\u001b[24m\u001b]8;;\u001b\\") else $title end)",
+                "\(c($k.color; "\($k.glyph) \($k.label | pad(8))"))  \(c("38;2;86;95;137"; if $st.ts then $now - $st.ts | age else "?" end | lpad(6)))  \(c("38;2;122;162;247"; $repo | pad(20)))  \(if $ticket != "" and $url != "" then $title | sub($ticket; "\u001b]8;;\($url)\($ticket)\u001b\\\u001b[4m\($ticket)\u001b[24m\u001b]8;;\u001b\\") else $title end)\(
+                    $tickets[$ticket] // null
+                    | if . == null then "" else "  " + c({done: "38;2;158;206;106", indeterminate: "38;2;125;207;255"}[.category] // "38;2;169;177;214"; "[\(.status)]")
+                    + " " + c("38;2;86;95;137"; .summary) end
+                )",
                 $ticket
               ] | map(tostring) | join("\t"))}]
         | sort_by(.rank, .ts)[] | .line'
 }
 
+# Timer tick: build the list beside fzf and reload only a changed, ready file. A reload running the
+# slow list command, or any synchronous transform, freezes fzf and queues the keys typed meanwhile.
+cmd_tick() {
+    local list="$1" key
+    "$SELF" list > "${list}.cand" 2> /dev/null || return 0
+    if cmp -s "${list}.cand" "$list"; then
+        echo "refresh-preview"
+    else
+        mv -f "${list}.cand" "${list}.next"
+        echo "reload-sync($SELF show $list)+refresh-preview"
+    fi
+    # Pre-render the footers so the first focus on a ticket is instant too.
+    for key in $(cut -f5 "$list" | sort -u); do cmd_ticket "$key" > /dev/null; done
+}
+
+cmd_show() {
+    local list="$1"
+    [[ ! -f "${list}.next" ]] || mv -f "${list}.next" "$list"
+    cat "$list"
+}
+
 cmd_pick() {
     local selection tab pane
-    # sock and loop stay global: the EXIT trap runs after this function returns.
-    # Short path: macOS caps Unix socket paths at 104 bytes, which a $TMPDIR path can exceed.
-    sock="$(mktemp -u /tmp/wcp.XXXXXX).sock"
-    # Reload loop: fzf has no timer, so push reload-sync to its socket until fzf is gone.
-    (
-        until [[ -S "$sock" ]]; do sleep 0.1; done
-        while "$CURL" -fsS --unix-socket "$sock" http://localhost \
-            -d "reload-sync($SELF list)+refresh-preview" > /dev/null 2>&1; do
-            sleep "$REFRESH_SECONDS"
-        done
-    ) &
-    loop=$!
-    trap 'kill "$loop" 2> /dev/null || true; rm -f "$sock"' EXIT
+    # list stays global: the EXIT trap runs after this function returns.
+    list="$(mktemp "${TMPDIR:-/tmp}/wezterm-claude-picker.XXXXXX")"
+    trap 'rm -f "$list" "${list}.cand" "${list}.next"' EXIT
+    "$SELF" list > "$list"
 
-    selection="$("$SELF" list | "$FZF" --ansi --delimiter='\t' --with-nth=4 --layout=reverse --no-sort \
-        --listen="$sock" --track --id-nth=2 \
+    selection="$("$FZF" --ansi --delimiter='\t' --with-nth=4 --layout=reverse --no-sort \
+        --track --id-nth=2 \
         --prompt='claude > ' --pointer='▌' --info=inline-right --no-scrollbar --cycle \
         --color='bg+:#283457,fg:#a9b1d6,fg+:#c0caf5,hl:#ff9e64,hl+:#ff9e64,info:#545c7e,prompt:#7dcfff,pointer:#7aa2f7,border:#3b4261,label:#7aa2f7,gutter:-1' \
         --header='enter/clic: aller au pane, ctrl-o/⌘clic: ouvrir le ticket, esc: fermer' --header-first \
         --bind='ctrl-k:kill-line' \
         --bind="ctrl-o:execute-silent([ -n {5} ] && [ -n \"\$CLAUDE_STATUSLINE_TICKET_URL\" ] && open \"\$CLAUDE_STATUSLINE_TICKET_URL\"{5})" \
-        --bind='focus:transform-preview-label:printf " %s " {3}' \
+        --bind="every($REFRESH_SECONDS):bg-transform($SELF tick $list)" \
+        --footer-border=top \
+        --bind="focus:bg-cancel+bg-transform-preview-label(printf ' %s ' {3})+bg-transform-footer($SELF ticket {5})" \
         --preview="$PANE_PICKER preview {2}" \
-        --preview-window='right,65%,border-left,wrap,follow' --preview-wrap-sign='  ')" || return 0
+        --preview-window='right,65%,border-left,wrap,follow' --preview-wrap-sign='  ' < "$list")" || return 0
 
     IFS=$'\t' read -r tab pane _ <<< "$selection"
     "$WEZTERM" cli activate-tab --tab-id "$tab"
@@ -101,5 +273,9 @@ cmd_pick() {
 
 case "${1:-}" in
     list) cmd_list ;;
+    fetch) shift && cmd_fetch "${1:-}" ;;
+    ticket) shift && cmd_ticket "${1:-}" ;;
+    tick) shift && cmd_tick "$1" ;;
+    show) shift && cmd_show "$1" ;;
     *) cmd_pick ;;
 esac

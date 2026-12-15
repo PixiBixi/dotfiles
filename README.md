@@ -217,7 +217,7 @@ Version nightly (`wezterm@nightly`) : le plein écran derrière l'encoche n'exis
 | `Ctrl+Cmd+F` | Plein écran derrière l'encoche |
 | `Cmd+N` | Nouvelle fenêtre dans le même état que la courante |
 | `Cmd+P` | Sessions Claude de toutes les fenêtres, rafraîchies chaque seconde : en attente d'input, puis finies (la plus ancienne d'abord), puis en cours |
-| `Ctrl+O` *(sélecteur Claude)* | Ouvre le ticket du nom de session (`CLAUDE_STATUSLINE_TICKET_URL`) |
+| `Ctrl+O` *(sélecteur Claude)* | Ouvre le ticket du nom de session (`CLAUDE_STATUSLINE_TICKET_URL`). Le sélecteur affiche son statut et son titre via jira-cli, en cache 5 min dans `~/.cache/wezterm-claude-picker` ; le token est lu dans `JIRA_ENV_FILE` s'il manque à l'environnement |
 | `Cmd+clic` | Ouvre un lien, même dans une appli qui capture la souris (fzf, Claude) |
 | `Ctrl+F` *(sélecteur de panes)* | Bascule recherche par titre / dans le contenu |
 | `Ctrl+K` *(sélecteur)* | Efface après le curseur |
