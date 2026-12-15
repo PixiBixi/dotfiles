@@ -22,16 +22,68 @@ local function spawn_window_like_current(window, _)
     apply()
 end
 
--- Right status: clock in Tokyo Night colors
+-- Claude sessions per pane, published by apps/claude/hooks/pane-state.sh. Panes that no longer
+-- exist lose their file here, so a crashed session without SessionEnd does not linger.
+local CLAUDE_PANES_DIR = wezterm.home_dir .. '/.local/state/claude-panes'
+local CLAUDE_STATES = {
+    { key = 'waiting', glyph = '✋', label = 'attend', color = '#f7768e' },
+    { key = 'idle', glyph = '✅', label = 'fini', color = '#9ece6a' },
+    { key = 'running', glyph = '⏳', label = 'en cours', color = '#e0af68' },
+}
+
+-- pane id -> { state, ts } for every live pane that runs a Claude session.
+local function claude_pane_data()
+    local live = {}
+    for _, w in ipairs(mux.all_windows()) do
+        for _, t in ipairs(w:tabs()) do
+            for _, p in ipairs(t:panes()) do live[tostring(p:pane_id())] = true end
+        end
+    end
+    local states = {}
+    for _, path in ipairs(wezterm.glob(CLAUDE_PANES_DIR .. '/*.json')) do
+        local id = path:match('([^/]+)%.json$')
+        if not live[id] then
+            os.remove(path)
+        else
+            local f = io.open(path)
+            if f then
+                local ok, data = pcall(wezterm.serde.json_decode, f:read('a'))
+                f:close()
+                if ok and data.state then states[id] = { state = data.state, ts = data.ts or 0 } end
+            end
+        end
+    end
+    return states
+end
+
+-- Right status: Claude session counts, then the clock, in Tokyo Night colors
 wezterm.on('update-status', function(window, _)
-    window:set_right_status(wezterm.format {
+    local states, counts = {}, {}
+    for id, d in pairs(claude_pane_data()) do
+        states[id] = d.state
+        counts[d.state] = (counts[d.state] or 0) + 1
+    end
+    wezterm.GLOBAL.claude_pane_states = states
+    local items = {}
+    for _, s in ipairs(CLAUDE_STATES) do
+        if counts[s.key] then
+            table.insert(items, { Foreground = { Color = s.color } })
+            table.insert(items, { Text = string.format('  %s %d %s', s.glyph, counts[s.key], s.label) })
+        end
+    end
+    if next(counts) then
+        table.insert(items, { Foreground = { Color = '#565f89' } })
+        table.insert(items, { Text = '  ⌘P' })
+    end
+    for _, item in ipairs {
         { Foreground = { Color = '#565f89' } },
         { Text = '  ' },
         { Foreground = { Color = '#7aa2f7' } },
         { Text = wezterm.strftime('%H:%M') },
         { Foreground = { Color = '#565f89' } },
         { Text = '  ' },
-    })
+    } do table.insert(items, item) end
+    window:set_right_status(wezterm.format(items))
 end)
 
 -- Claude Code prefixes its title with a status glyph: '✳' when idle, a spinner frame while working.
@@ -164,15 +216,19 @@ end)
 -- Inactive tabs turn yellow while any of their panes works: OSC 9;4 progress or a Claude spinner.
 -- The default tab bar only looks at the active pane of each tab.
 wezterm.on('format-tab-title', function(tab, _, _, _, _, max_width)
-    local busy, failed, shown = false, false, tab.active_pane
+    local busy, failed, waiting, shown = false, false, false, tab.active_pane
+    local claude_states = wezterm.GLOBAL.claude_pane_states or {}
     for _, p in ipairs(tab.panes) do
         local progress = p.progress or 'None'
         local glyph = split_claude_glyph(p.title)
-        if type(progress) == 'table' and progress.Error then
+        if claude_states[tostring(p.pane_id)] == 'waiting' then
+            if not waiting then shown = p end
+            waiting = true
+        elseif type(progress) == 'table' and progress.Error then
             failed = true
         elseif progress ~= 'None' or (glyph and glyph ~= '✳') then
             -- Name the tab after the first working pane, not the focused one.
-            if not busy then shown = p end
+            if not (busy or waiting) then shown = p end
             busy = true
         end
     end
@@ -181,18 +237,20 @@ wezterm.on('format-tab-title', function(tab, _, _, _, _, max_width)
     if title == 'claude' then
         title = 'claude:' .. cwd_basename(shown.current_working_dir)
     end
-    title = wezterm.truncate_right(string.format(' %d: %s%s ', tab.tab_index + 1, busy and '● ' or '', title), max_width)
-    if tab.is_active or not (busy or failed) then
+    local mark = waiting and '✋ ' or (busy and '● ' or '')
+    title = wezterm.truncate_right(string.format(' %d: %s%s ', tab.tab_index + 1, mark, title), max_width)
+    if tab.is_active or not (busy or failed or waiting) then
         return title
     end
     return {
-        { Background = { Color = failed and '#f7768e' or '#e0af68' } },
+        { Background = { Color = (failed or waiting) and '#f7768e' or '#e0af68' } },
         { Foreground = { Color = '#1a1b26' } },
         { Text = title },
     }
 end)
 
--- Pane picker (Cmd+P): fzf in a zoomed split of the current tab, see ~/.local/bin/wezterm-pane-picker.
+-- Pane picker over every pane of the window: unbound since Cmd+P went to the Claude picker, kept
+-- to rebind. fzf in a zoomed split of the current tab, see ~/.local/bin/wezterm-pane-picker.
 local ESC = string.char(27)
 local function ansi(color, text) return ESC .. '[' .. color .. 'm' .. text .. ESC .. '[0m' end
 
@@ -217,6 +275,17 @@ local function pick_tab(window, pane)
     local picker = pane:split {
         direction = 'Bottom',
         args = { home .. '/.local/bin/wezterm-pane-picker', table.concat(lines, '\n'), tostring(current) },
+    }
+    picker:activate()
+    picker:tab():set_zoomed(true)
+end
+
+-- Claude picker (Cmd+P): every Claude session of every window, sorted by what needs you first.
+-- The list lives in ~/.local/bin/wezterm-claude-picker, which reloads it every second.
+local function pick_claude(_, pane)
+    local picker = pane:split {
+        direction = 'Bottom',
+        args = { wezterm.home_dir .. '/.local/bin/wezterm-claude-picker' },
     }
     picker:activate()
     picker:tab():set_zoomed(true)
@@ -339,11 +408,19 @@ local function pick_repo(in_tab)
   end)
 end
 
+-- Cmd+click opens a link even when the app grabs the mouse (fzf pickers, Claude), like iTerm.
+-- Down is swallowed so the app does not also see a click.
+config.mouse_bindings = {
+    { event = { Down = { streak = 1, button = 'Left' } }, mods = 'CMD', mouse_reporting = true, action = wezterm.action.Nop },
+    { event = { Up = { streak = 1, button = 'Left' } }, mods = 'CMD', mouse_reporting = true, action = wezterm.action.OpenLinkAtMouseCursor },
+    { event = { Up = { streak = 1, button = 'Left' } }, mods = 'CMD', action = wezterm.action.OpenLinkAtMouseCursor },
+}
+
 config.keys = {
     { key = 'm', mods = 'CMD', action = wezterm.action.DisableDefaultAssignment },
     { key = 'f', mods = 'CMD|CTRL', action = wezterm.action.ToggleFullScreen },
     { key = 'n', mods = 'CMD', action = wezterm.action_callback(spawn_window_like_current) },
-    { key = 'p', mods = 'CMD', action = wezterm.action_callback(pick_tab) },
+    { key = 'p', mods = 'CMD', action = wezterm.action_callback(pick_claude) },
 
     resizePane('LeftArrow', 'Left'),
     resizePane('RightArrow', 'Right'),

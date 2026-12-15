@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# fzf picker over the Claude sessions of every WezTerm window, run by Cmd+P in .wezterm.lua.
+# Waiting for input first (longest wait first), then finished (oldest first), then running.
+# States come from apps/claude/hooks/pane-state.sh; the list reloads every second.
+#
+# Usage: wezterm-claude-picker         (open the picker)
+#        wezterm-claude-picker list    (internal: list lines, tab_id \t pane_id \t path \t display \t ticket)
+# A ticket key in the session name links to CLAUDE_STATUSLINE_TICKET_URL, as in the statusline.
+set -euo pipefail
+
+# Absolute paths: the WezTerm GUI may run with a minimal PATH.
+FZF=/opt/homebrew/bin/fzf
+WEZTERM=/opt/homebrew/bin/wezterm
+JQ=/opt/homebrew/bin/jq
+CURL=/usr/bin/curl
+SELF="${BASH_SOURCE[0]}"
+PANE_PICKER="$(dirname "$SELF")/wezterm-pane-picker"
+STATE_DIR="${HOME}/.local/state/claude-panes"
+REFRESH_SECONDS=1
+
+# Launched from the WezTerm GUI, ~/.zshenv (where the URL lives, off this public repo) was never read.
+if [[ -z "${CLAUDE_STATUSLINE_TICKET_URL:-}" ]]; then
+    CLAUDE_STATUSLINE_TICKET_URL="$(/bin/zsh -c 'print -r -- "${CLAUDE_STATUSLINE_TICKET_URL:-}"' 2> /dev/null || true)"
+fi
+export CLAUDE_STATUSLINE_TICKET_URL
+
+cmd_list() {
+    local panes states
+    panes="$("$WEZTERM" cli list --format json)"
+    states="$(
+        shopt -s nullglob
+        files=("$STATE_DIR"/*.json)
+        if ((${#files[@]})); then
+            "$JQ" -n '[inputs | {key: (input_filename | capture("(?<id>[0-9]+)\\.json$").id), value: .}] | from_entries' "${files[@]}"
+        else
+            echo '{}'
+        fi
+    )"
+    "$JQ" -r -n --argjson panes "$panes" --argjson states "$states" \
+        --arg home "$HOME" --argjson now "$(date +%s)" --arg url "$CLAUDE_STATUSLINE_TICKET_URL" '
+        def c($code; $s): "\u001b[\($code)m\($s)\u001b[0m";
+        def pad($n): tostring | . + (" " * ([$n - length, 0] | max));
+        def lpad($n): tostring | (" " * ([$n - length, 0] | max)) + .;
+        def age: if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m"
+            else "\(. / 3600 | floor)h\(. % 3600 / 60 | floor | tostring | if length < 2 then "0" + . else . end)" end;
+        {
+            waiting: {rank: 1, glyph: "✋", label: "attend", color: "38;2;247;118;142"},
+            idle: {rank: 2, glyph: "✅", label: "fini", color: "38;2;158;206;106"},
+            running: {rank: 3, glyph: "⏳", label: "en cours", color: "38;2;224;175;104"}
+        } as $kinds
+        | [$panes[]
+            | (.pane_id | tostring) as $id
+            | select($states[$id] and $kinds[$states[$id].state])
+            | $states[$id] as $st | $kinds[$st.state] as $k
+            | (.cwd | sub("^file://[^/]*"; "") | sub("/$"; "")) as $path
+            | ($path | split("/") | last) as $repo
+            | (.title | sub("^[^ -~]+\\s+"; "") | if . == "claude" then "claude:" + $repo else . end) as $title
+            | ($title | capture("(?:^|[^A-Za-z0-9])(?<key>[A-Z][A-Z0-9]+-[0-9]+)(?:[^0-9]|$)").key // "") as $ticket
+            | {rank: $k.rank, ts: ($st.ts // 0), line: ([
+                .tab_id, .pane_id, ($path | sub("^" + $home; "~")),
+                "\(c($k.color; "\($k.glyph) \($k.label | pad(8))"))  \(c("38;2;86;95;137"; ($now - ($st.ts // $now)) | age | lpad(6)))  \(c("38;2;122;162;247"; $repo | pad(20)))  \(if $ticket != "" and $url != "" then $title | sub($ticket; "\u001b]8;;\($url)\($ticket)\u001b\\\u001b[4m\($ticket)\u001b[24m\u001b]8;;\u001b\\") else $title end)",
+                $ticket
+              ] | map(tostring) | join("\t"))}]
+        | sort_by(.rank, .ts)[] | .line'
+}
+
+cmd_pick() {
+    local selection tab pane
+    # sock and loop stay global: the EXIT trap runs after this function returns.
+    # Short path: macOS caps Unix socket paths at 104 bytes, which a $TMPDIR path can exceed.
+    sock="$(mktemp -u /tmp/wcp.XXXXXX).sock"
+    # Reload loop: fzf has no timer, so push reload-sync to its socket until fzf is gone.
+    (
+        until [[ -S "$sock" ]]; do sleep 0.1; done
+        while "$CURL" -fsS --unix-socket "$sock" http://localhost \
+            -d "reload-sync($SELF list)+refresh-preview" > /dev/null 2>&1; do
+            sleep "$REFRESH_SECONDS"
+        done
+    ) &
+    loop=$!
+    trap 'kill "$loop" 2> /dev/null || true; rm -f "$sock"' EXIT
+
+    selection="$("$SELF" list | "$FZF" --ansi --delimiter='\t' --with-nth=4 --layout=reverse --no-sort \
+        --listen="$sock" --track --id-nth=2 \
+        --prompt='claude > ' --pointer='▌' --info=inline-right --no-scrollbar --cycle \
+        --color='bg+:#283457,fg:#a9b1d6,fg+:#c0caf5,hl:#ff9e64,hl+:#ff9e64,info:#545c7e,prompt:#7dcfff,pointer:#7aa2f7,border:#3b4261,label:#7aa2f7,gutter:-1' \
+        --header='enter/clic: aller au pane, ctrl-o/⌘clic: ouvrir le ticket, esc: fermer' --header-first \
+        --bind='ctrl-k:kill-line' \
+        --bind="ctrl-o:execute-silent([ -n {5} ] && [ -n \"\$CLAUDE_STATUSLINE_TICKET_URL\" ] && open \"\$CLAUDE_STATUSLINE_TICKET_URL\"{5})" \
+        --bind='focus:transform-preview-label:printf " %s " {3}' \
+        --preview="$PANE_PICKER preview {2}" \
+        --preview-window='right,65%,border-left,wrap,follow' --preview-wrap-sign='  ')" || return 0
+
+    IFS=$'\t' read -r tab pane _ <<< "$selection"
+    "$WEZTERM" cli activate-tab --tab-id "$tab"
+    "$WEZTERM" cli activate-pane --pane-id "$pane"
+}
+
+case "${1:-}" in
+    list) cmd_list ;;
+    *) cmd_pick ;;
+esac

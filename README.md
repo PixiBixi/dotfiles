@@ -158,7 +158,8 @@ Déployées sur le `$PATH` depuis [`config/.local/bin/`](config/.local/bin/).
 | [`tg-run`](#tg-run) | Runner Terragrunt à sortie lisible |
 | [`helm-charts-update`](#helm-charts-update) | Passe les charts Helm locaux à la dernière version |
 | [`close-done-tabs`](#close-done-tabs) | Ferme les onglets Chrome des MR, jobs CI et tickets Jira terminés |
-| [`wezterm-pane-picker`](#wezterm) | Sélecteur fzf des panes WezTerm (`Cmd+P`) |
+| [`wezterm-claude-picker`](#wezterm) | Sélecteur fzf des sessions Claude de toutes les fenêtres (`Cmd+P`) |
+| [`wezterm-pane-picker`](#wezterm) | Sélecteur fzf des panes WezTerm (sans raccourci) |
 | [`wezterm-restore`](#wezterm) | Restaure onglets et sessions Claude |
 | [`slack-restart.sh`](#agents-launchd) | Redémarrage planifié de Slack |
 
@@ -215,11 +216,13 @@ Version nightly (`wezterm@nightly`) : le plein écran derrière l'encoche n'exis
 |---|---|
 | `Ctrl+Cmd+F` | Plein écran derrière l'encoche |
 | `Cmd+N` | Nouvelle fenêtre dans le même état que la courante |
-| `Cmd+P` | Sélecteur fzf de toutes les panes, avec aperçu |
-| `Ctrl+F` *(sélecteur)* | Bascule recherche par titre / dans le contenu |
+| `Cmd+P` | Sessions Claude de toutes les fenêtres, rafraîchies chaque seconde : en attente d'input, puis finies (la plus ancienne d'abord), puis en cours |
+| `Ctrl+O` *(sélecteur Claude)* | Ouvre le ticket du nom de session (`CLAUDE_STATUSLINE_TICKET_URL`) |
+| `Cmd+clic` | Ouvre un lien, même dans une appli qui capture la souris (fzf, Claude) |
+| `Ctrl+F` *(sélecteur de panes)* | Bascule recherche par titre / dans le contenu |
 | `Ctrl+K` *(sélecteur)* | Efface après le curseur |
 
-Un onglet inactif passe en jaune avec un `●` quand une de ses panes travaille (session Claude ou progression OSC 9;4).
+Un onglet inactif passe en jaune avec un `●` quand une de ses panes travaille (session Claude ou progression OSC 9;4), en rouge avec un `✋` quand une session Claude attend une réponse. La barre affiche le compte par état (`✋ 1 attend  ✅ 2 fini  ⏳ 1 en cours`), publié par le hook `pane-state.sh` dans `~/.local/state/claude-panes/`.
 
 La disposition (onglets, splits, dossiers, ID de session Claude) est sauvegardée dans `~/.local/state/wezterm/layout.json` à chaque changement, 10 versions dans `history/`. Au démarrage, WezTerm propose de restaurer.
 

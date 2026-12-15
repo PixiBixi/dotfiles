@@ -310,6 +310,7 @@ setup_dotfiles() {
         "config/.local/bin/tg-run"
         "config/.local/bin/helm-charts-update"
         "config/.local/bin/wezterm-pane-picker"
+        "config/.local/bin/wezterm-claude-picker"
         "config/.local/bin/wezterm-restore"
         "config/.local/bin/close-done-tabs"
     )

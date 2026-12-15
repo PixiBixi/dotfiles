@@ -201,6 +201,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/pane-state.sh waiting",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "PostToolUse": [
@@ -211,6 +221,16 @@
             "type": "command",
             "command": "$HOME/.claude/hooks/wordlist-guard.sh",
             "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/pane-state.sh running",
+            "timeout": 5
           }
         ]
       }
@@ -224,6 +244,16 @@
             "command": "/bin/bash $HOME/.claude/hooks/session-allow.sh"
           }
         ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/pane-state.sh waiting",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "SessionEnd": [
@@ -232,6 +262,15 @@
           {
             "type": "command",
             "command": "{ [ -n \"$OPENWIKI_HOOK\" ] || OPENWIKI_HOOK=1 nohup $HOME/.claude/hooks/wiki-sync.sh; } >/dev/null 2>&1 </dev/null &"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/pane-state.sh end",
+            "timeout": 5
           }
         ]
       }
@@ -280,6 +319,37 @@
             "type": "command",
             "command": "$HOME/.claude/hooks/repo-dir-guard.sh",
             "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/pane-state.sh running",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/pane-state.sh notify",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/pane-state.sh idle",
+            "timeout": 5
           }
         ]
       }
