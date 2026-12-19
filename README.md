@@ -262,7 +262,7 @@ macOS demande une confirmation par extension à la première exécution. Les rel
 | Skills locales et upstream | [PixiBixi/claude-skills](https://github.com/PixiBixi/claude-skills), cloné à côté de ce repo | symlinks dans `~/.claude/skills/` |
 | Skills externes | `packages/skillfish.json`, `tickler` | `install_claude_skills()` |
 | Plugins | `enabledPlugins` de `settings.json` | step `claude-plugins` |
-| RTK | `rtk init --global` | hook PreToolUse + `~/.claude/RTK.md` |
+| RTK | `apps/claude/hooks/rtk-guard.sh` | hook PreToolUse wrappant `rtk hook claude`, jamais `rtk init --global` |
 
 **Statusline** : `apps/claude/bin/claude-statusline` affiche session, branche, modèle et effort, contexte, quotas 5h/semaine et coût. Police Nerd Font requise.
 

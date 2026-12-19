@@ -341,8 +341,9 @@ setup_rtk() {
         return 0
     fi
 
-    rtk init --global
-    log_success "RTK hook configured ($(rtk --version))"
+    # Never `rtk init --global`: it swaps the versioned hooks/rtk-guard.sh for the raw
+    # `rtk hook claude`, whose "allow" skips the auto mode check on every Bash command.
+    log_success "RTK $(rtk --version) found, hook is apps/claude/hooks/rtk-guard.sh (setup_claude)"
 }
 
 # Render and load the launchd user agents from config/Library/LaunchAgents/.
