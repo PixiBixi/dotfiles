@@ -370,7 +370,8 @@
     "security-guidance@claude-plugins-official": false,
     "claude-security@claude-plugins-official": false,
     "gaia-review@equativ-plugins": false,
-    "n8n-ops@equativ-plugins": false
+    "n8n-ops@equativ-plugins": false,
+    "tickler@tickler": true
   },
   "extraKnownMarketplaces": {
     "ansible-skills-marketplace": {
@@ -395,6 +396,12 @@
       "source": {
         "source": "github",
         "repo": "netresearch/claude-code-marketplace"
+      }
+    },
+    "tickler": {
+      "source": {
+        "source": "github",
+        "repo": "PixiBixi/tickler"
       }
     }
   },
