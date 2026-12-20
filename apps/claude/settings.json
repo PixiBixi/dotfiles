@@ -120,7 +120,7 @@
     ],
     "defaultMode": "auto"
   },
-  "model": "claude-opus-5-5",
+  "model": "opus",
   "fallbackModel": [
     "claude-sonnet-5"
   ],
@@ -411,6 +411,9 @@
   "companyAnnouncements": [
     "Coucou Jerem pense à déconnecter"
   ],
+  "remote": {
+    "defaultEnvironmentId": "env_0186BNnxDoRP28wTEsccHkSU"
+  },
   "autoUpdatesChannel": "latest",
   "tui": "default",
   "skipDangerousModePermissionPrompt": true,
@@ -441,8 +444,5 @@
       "**CI/CD deploy targets** (overrides the default None configured): GitLab CI. ArgoCD syncs Kubernetes manifests from gitlab.com/smartadserver argocd-* repos, and Terragrunt IaC (iac-* repos) is applied by CI after merge: merging into those repos deploys to the target environment.",
       "**Org-specific CLIs** (overrides the default None configured): glab, jira (jira-cli), confluence (confluence-cli), gcx (Grafana Cloud CLI), tickler (local reminders)."
     ]
-  },
-  "remote": {
-    "defaultEnvironmentId": "env_0186BNnxDoRP28wTEsccHkSU"
   }
 }
