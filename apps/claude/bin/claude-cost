@@ -1,0 +1,742 @@
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["rich"]
+# ///
+"""claude-cost: Claude Code usage per user, from the OTel metrics in a Grafana Prometheus datasource.
+
+Usage: claude-cost [WINDOW] [--user LOGIN | --own] [--split daily]
+       claude-cost config init | show | set KEY VALUE
+  no --user  one row per user (cost, tokens, active hours)
+  --user     detailed view for that login (without @domain)
+  --own      same, for default_user from the config
+  --split daily  with --user/--own: one row per day (cost, tokens, time, LOC, commits, PRs)
+  WINDOW     24h (default), 7d, 30d...
+
+Every figure is the growth of the per-session counters inside the window, so the
+summary, the team table and the daily rows add up.
+
+Config (nothing org-specific is hardcoded): ~/.config/claude-cost/config.json,
+or the file named by $CLAUDE_COST_CONFIG:
+  {"gcx_context": "<gcx context name>", "datasource": "<prometheus datasource uid>",
+   "default_user": "<login for --own>", "subtitle": "<optional footer text>"}
+"""
+import argparse
+import functools
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import NamedTuple
+
+from rich import box
+from rich.console import Console, Group
+from rich.panel import Panel
+from rich.table import Table
+from rich.text import Text
+
+CONFIG_PATH = Path(os.environ.get("CLAUDE_COST_CONFIG", Path.home() / ".config" / "claude-cost" / "config.json"))
+CONFIG_KEYS = {
+    "gcx_context": "gcx context name (required)",
+    "datasource": "Prometheus datasource uid (required)",
+    "default_user": "login used by --own (optional)",
+    "subtitle": "text shown in the panel footer (optional)",
+}
+REQUIRED = ("gcx_context", "datasource")
+UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
+MAX_WORKERS = 10
+CFG: dict = {}  # filled once by load_config(), read-only afterwards
+Q = '"'
+console = Console()
+
+
+# ── config ──────────────────────────────────────────────────────────────────
+def read_config() -> dict:
+    """Return the config file content, or {} when it does not exist yet."""
+    try:
+        cfg = json.loads(CONFIG_PATH.read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, json.JSONDecodeError) as e:
+        sys.exit(f"cannot read {CONFIG_PATH}: {e}")
+    if not isinstance(cfg, dict):
+        sys.exit(f"{CONFIG_PATH}: expected a JSON object")
+    return cfg
+
+
+def write_config(cfg: dict) -> None:
+    """Atomic write, owner-only: a crash never leaves a truncated file."""
+    try:
+        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        tmp = CONFIG_PATH.with_suffix(".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+        tmp.replace(CONFIG_PATH)
+    except OSError as e:
+        sys.exit(f"cannot write {CONFIG_PATH}: {e}")
+
+
+def missing_keys(cfg: dict) -> list[str]:
+    return [k for k in REQUIRED if not cfg.get(k)]
+
+
+def load_config() -> None:
+    cfg = read_config()
+    missing = missing_keys(cfg)
+    if missing:
+        sys.exit(f"{CONFIG_PATH}: missing {', '.join(missing)}\nfix it with: claude-cost config init")
+    CFG.update(cfg)
+
+
+def show_config(cfg: dict) -> None:
+    t = Table(box=box.SIMPLE_HEAD, header_style="bold magenta", pad_edge=False)
+    t.add_column("Key", style="bold")
+    t.add_column("Value")
+    t.add_column("Description", style="grey50")
+    for key, desc in CONFIG_KEYS.items():
+        value = cfg.get(key)
+        if value:
+            shown = Text(str(value), style="green")
+        elif key in REQUIRED:
+            shown = Text("missing", style="bold red")
+        else:
+            shown = Text("not set", style="grey50")
+        t.add_row(key, shown, desc)
+    unknown = sorted(set(cfg) - set(CONFIG_KEYS))
+    for key in unknown:
+        t.add_row(Text(key, style="yellow"), Text(str(cfg[key])), Text("unknown key, ignored", style="yellow"))
+    ok = not missing_keys(cfg)
+    status = Text("ready", style="bold green") if ok else Text("incomplete: run claude-cost config init", style="bold red")
+    console.print(Panel(t, title="[bold]claude-cost config[/]", subtitle=status, border_style="magenta" if ok else "red",
+                        expand=False))
+    console.print(Text(str(CONFIG_PATH), style="grey50"))
+
+
+def config_cmd(argv: list[str]) -> None:
+    ap = argparse.ArgumentParser(prog="claude-cost config")
+    sub = ap.add_subparsers(dest="action", required=True)
+    sub.add_parser("init", help="create or edit the config interactively")
+    sub.add_parser("show", help="print the config path and content")
+    st = sub.add_parser("set", help="set one key")
+    st.add_argument("key", choices=sorted(CONFIG_KEYS))
+    st.add_argument("value")
+    args = ap.parse_args(argv)
+    cfg = read_config()
+
+    if args.action == "show":
+        show_config(cfg)
+    elif args.action == "set":
+        cfg[args.key] = args.value
+        write_config(cfg)
+        print(f"{args.key} = {args.value}  ({CONFIG_PATH})")
+    else:
+        if not sys.stdin.isatty():
+            sys.exit("init is interactive: use claude-cost config set KEY VALUE")
+        try:
+            out = subprocess.run(["gcx", "config", "list-contexts", "-o", "json"],
+                                 capture_output=True, text=True, timeout=30)
+            names = [c["name"] for c in json.loads(out.stdout)["contexts"]]
+            console.print("gcx contexts: " + ", ".join(names), markup=False)
+        except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+            console.print("(could not list gcx contexts: is gcx installed and logged in?)", markup=False)
+        for key, desc in CONFIG_KEYS.items():
+            answer = input(f"{key} - {desc} [{cfg.get(key, '')}]: ").strip()
+            if answer:
+                cfg[key] = answer
+        missing = missing_keys(cfg)
+        if missing:
+            sys.exit(f"not saved, missing: {', '.join(missing)}")
+        write_config(cfg)
+        print(f"saved {CONFIG_PATH}")
+
+
+# ── Prometheus ──────────────────────────────────────────────────────────────
+def query(expr: str, *extra: str) -> list[dict]:
+    """Run one PromQL query through gcx and return the result list."""
+    cmd = ["gcx", "--context", CFG["gcx_context"], "metrics", "query", "-d", CFG["datasource"],
+           expr, "-o", "json", *extra]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    except FileNotFoundError:
+        sys.exit("gcx not found (brew install gcx)")
+    except subprocess.TimeoutExpired:
+        sys.exit(f"gcx timed out after 120s: {expr[:80]}")
+    try:
+        body = json.loads(out.stdout)
+        if body["status"] != "success":
+            sys.exit(f"query failed ({body.get('error', 'no detail')}): {expr[:80]}")
+        return body["data"]["result"]
+    except (ValueError, KeyError, TypeError):
+        sys.exit(f"unexpected gcx answer for: {expr[:80]}\n{out.stderr[:200]}")
+
+
+def run_all(queries: dict[str, tuple]) -> dict[str, list[dict]]:
+    """Run every query in parallel: the latency is the gcx round trip, not the PromQL."""
+    pool = ThreadPoolExecutor(max_workers=min(len(queries), MAX_WORKERS))
+    try:
+        futures = {k: pool.submit(query, *v) for k, v in queries.items()}
+        return {k: f.result() for k, f in futures.items()}
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+
+
+def window_seconds(window: str) -> int:
+    return int(window[:-1]) * UNITS[window[-1]]
+
+
+def user_matcher(user: str) -> str:
+    """Anchor on the login, dots escaped for the PromQL string and the regex."""
+    return f'user_email=~"({user.replace(".", chr(92) * 2 + ".")})@.+"'
+
+
+def series(metric: str, matchers: list[str], rng: str, offset: str = "") -> str:
+    return f"claude_code_{metric}{{{','.join(matchers)}}}[{rng}]{offset}"
+
+
+def delta(metric: str, matchers: list[str], rng: str) -> str:
+    """Growth of the per-session counters over rng: value now minus value one window ago.
+
+    A session that started inside the window counts from zero. A session idle for more
+    than one full window and resumed inside it is counted from zero too (rare, overstates).
+    """
+    cur = f"max_over_time({series(metric, matchers, rng)})"
+    prev = f"max_over_time({series(metric, matchers, rng, f' offset {rng}')})"
+    return f"({cur} - ({prev} or ({cur} * 0)))"
+
+
+def typed(key: str, value: str) -> str:
+    return f"{key}={Q}{value}{Q}"
+
+
+# ── parsing helpers ─────────────────────────────────────────────────────────
+def num(raw: object) -> float | None:
+    try:
+        f = float(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def val(result: list[dict]) -> float:
+    return (num(result[0]["value"][1]) or 0.0) if result else 0.0
+
+
+def grouped(result: list[dict], label: str) -> list[tuple[str, float]]:
+    """Sum the series sharing a label value, sorted by value desc. Series without it are dropped."""
+    acc: dict[str, float] = {}
+    for r in result:
+        key, v = r["metric"].get(label), num(r["value"][1])
+        if key and v is not None:
+            acc[key] = acc.get(key, 0.0) + v
+    return sorted(acc.items(), key=lambda kv: -kv[1])
+
+
+def range_by(result: list[dict], label: str | None) -> dict[str, dict[float, float]]:
+    """Matrix result to {label value: {timestamp: value}} (one key "" when label is None)."""
+    out: dict[str, dict[float, float]] = {}
+    for r in result:
+        key = r["metric"].get(label, "") if label else ""
+        for ts, raw in r["values"]:
+            v = num(raw)
+            if v is not None:
+                out.setdefault(key, {})[float(ts)] = out.get(key, {}).get(float(ts), 0.0) + v
+    return out
+
+
+def bar(value: float, top: float, width: int = 24, color: str = "cyan") -> Text:
+    filled = max(1, round(width * value / top)) if top > 0 and value > 0 else 0
+    return Text("█" * filled, style=color) + Text("░" * (width - filled), style="grey30")
+
+
+def heat(value: float, top: float) -> str:
+    ratio = value / top if top else 0
+    return "red" if ratio > 0.66 else "yellow" if ratio > 0.25 else "green"
+
+
+def money(v: float) -> str:
+    return f"${v:,.2f}"
+
+
+class SessionInfo(NamedTuple):
+    project: str
+    title: str
+
+    @property
+    def label(self) -> str:
+        return " · ".join(x for x in (self.project, self.title) if x)
+
+
+@functools.cache
+def transcript_index() -> dict[str, Path]:
+    """session id -> local transcript, from one directory scan."""
+    try:
+        return {f.stem: f for f in (Path.home() / ".claude" / "projects").glob("*/*.jsonl")}
+    except OSError:
+        return {}
+
+
+@functools.cache
+def project_name(cwd: str) -> str:
+    """Repository name of a working directory: nearest ancestor holding .git, else its own name."""
+    path = Path(cwd)
+    try:
+        for parent in (path, *path.parents):
+            if (parent / ".git").exists():
+                return parent.name
+    except OSError:
+        pass
+    return path.name
+
+
+def session_info(sid: str, want_title: bool = False) -> SessionInfo | None:
+    """Project (and, on request, AI title) of a session from its local transcript.
+
+    The project only needs the first cwd line, so the scan stops there; the title is the
+    last aiTitle of the file and needs the whole scan. None when the transcript is not local.
+    """
+    if not re.fullmatch(r"[0-9a-fA-F-]{8,64}", sid):
+        return None
+    path = transcript_index().get(sid)
+    if path is None:
+        return None
+    project, title = "", ""
+    try:
+        with path.open(errors="replace") as fh:
+            for line in fh:
+                if not project and '"cwd"' in line:
+                    cwd = _loads(line).get("cwd")
+                    project = project_name(cwd) if cwd else ""
+                    if not want_title and project:
+                        break
+                if want_title and '"aiTitle"' in line:
+                    title = _loads(line).get("aiTitle") or title
+    except OSError:
+        return None
+    return SessionInfo(project, title) if (project or title) else None
+
+
+def resolve_sessions(sessions: list[tuple[str, float]], titled: int = 5) -> dict[str, SessionInfo | None]:
+    """Transcript info for every session; only the most expensive ones pay for the title scan."""
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        infos = pool.map(lambda iv: session_info(iv[1][0], want_title=iv[0] < titled), enumerate(sessions))
+        return {sid: info for (sid, _), info in zip(sessions, infos)}
+
+
+def _loads(line: str) -> dict:
+    """A truncated or odd transcript line is decoration, never a reason to fail."""
+    try:
+        obj = json.loads(line)
+    except ValueError:
+        return {}
+    return obj if isinstance(obj, dict) else {}
+
+
+# ── team view ───────────────────────────────────────────────────────────────
+SLICE_ABOVE = 3 * 86400  # beyond this, an all-users query exceeds Mimir's max-chunks limit
+
+
+def team_queries(window: str) -> dict[str, tuple]:
+    """One query per metric, or one per UTC day (summed later) when the window is long."""
+    metrics = {
+        "cost": ("cost_usage_USD_total", []),
+        "tok": ("token_usage_tokens_total", ["type=~" + Q + "input|output" + Q]),
+        "time": ("active_time_seconds_total", []),
+    }
+    if window_seconds(window) <= SLICE_ABOVE:
+        return {k: (f"sum by (user_email) ({delta(m, mt, window)})",) for k, (m, mt) in metrics.items()}
+    now = datetime.now(timezone.utc)
+    mid = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    days = math.ceil(window_seconds(window) / 86400)
+    out: dict[str, tuple] = {}
+    for k, (m, mt) in metrics.items():
+        # Full UTC days ending at each midnight, plus today since 00:00 UTC.
+        for i in range(days - 1):
+            end = mid - timedelta(days=i)
+            out[f"{k}#{i}"] = (f"sum by (user_email) ({delta(m, mt, '1d')})", "--time", str(int(end.timestamp())))
+        out[f"{k}#today"] = (f"sum by (user_email) ({delta(m, mt, f'{int((now - mid).total_seconds()) or 1}s')})",)
+    return out
+
+
+def merge_slices(res: dict[str, list[dict]]) -> dict[str, list[dict]]:
+    """Add the per-day results of a sliced query back into one result per metric."""
+    if not any("#" in k for k in res):
+        return res
+    merged: dict[str, dict[str, float]] = {}
+    for key, rows in res.items():
+        metric = key.split("#")[0]
+        acc = merged.setdefault(metric, {})
+        for user, v in grouped(rows, "user_email"):
+            acc[user] = acc.get(user, 0.0) + v
+    return {m: [{"metric": {"user_email": u}, "value": [0, str(v)]} for u, v in acc.items()]
+            for m, acc in merged.items()}
+
+
+def team_view(window: str) -> None:
+    with console.status(f"[cyan]Querying Prometheus ({window})..."):
+        res = merge_slices(run_all(team_queries(window)))
+    cost = {k: v for k, v in grouped(res["cost"], "user_email") if v > 0.005}
+    tok = dict(grouped(res["tok"], "user_email"))
+    hrs = {k: v / 3600 for k, v in grouped(res["time"], "user_email")}
+    if not cost:
+        sys.exit(f"no data for window {window}")
+    top = max(cost.values())
+    total = sum(cost.values())
+
+    table = Table(box=box.SIMPLE_HEAD, header_style="bold magenta", pad_edge=False)
+    table.add_column("#", justify="right", style="grey50")
+    table.add_column("User")
+    table.add_column("Cost", justify="right")
+    table.add_column("", no_wrap=True)
+    table.add_column("Share", justify="right", style="grey70")
+    table.add_column("Tokens", justify="right", style="blue")
+    table.add_column("Active", justify="right", style="cyan")
+    for i, (user, c) in enumerate(cost.items(), 1):
+        login, _, domain = user.partition("@")
+        name = Text(login, style="bold") + Text(f"@{domain}", style="grey50")
+        table.add_row(
+            str(i), name, Text(money(c), style=heat(c, top)), bar(c, top, color=heat(c, top)),
+            f"{100 * c / total:4.1f}%", f"{tok.get(user, 0) / 1e6:.1f} M", f"{hrs.get(user, 0):.1f} h",
+        )
+    table.add_section()
+    table.add_row("", Text(f"{len(cost)} users", style="bold"), Text(money(total), style="bold green"), "", "",
+                  f"{sum(tok.get(u, 0) for u in cost) / 1e6:.1f} M", f"{sum(hrs.get(u, 0) for u in cost):.1f} h")
+    console.print(Panel(table, title=f"[bold]Claude Code usage[/] · last {window}", subtitle=CFG.get("subtitle", ""),
+                        border_style="magenta", expand=False))
+
+
+# ── user view ───────────────────────────────────────────────────────────────
+SPARK = "▁▂▃▄▅▆▇█"
+
+
+def sparkline(values: list[float]) -> str:
+    top = max(values, default=0.0)
+    if top <= 0:
+        return SPARK[0] * len(values)
+    return "".join(SPARK[round(v / top * 7)] for v in values)
+
+
+def short_model(name: str) -> str:
+    return name.removeprefix("claude-")
+
+
+def fetch_user(window: str, user: str) -> dict[str, list[dict]]:
+    m = [user_matcher(user)]
+    now = int(time.time())
+    span = max(window_seconds(window), 7 * 86400)  # the sparkline wants at least a week of context
+    daily_range = ("--from", str(now - span), "--to", str(now + 86400), "--step", "1d")
+    prev_at = datetime.fromtimestamp(now - window_seconds(window), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def d(metric: str, extra: list[str] | None = None, rng: str = window) -> str:
+        return delta(metric, m + (extra or []), rng)
+
+    queries = {
+        # One query for cost, model, source and session: split client-side.
+        "cost": (f"sum by (session_id, model, query_source) ({d('cost_usage_USD_total')})",),
+        # Same expression evaluated one window ago: the previous period of equal length.
+        "cost_prev": (f"sum by (model) ({d('cost_usage_USD_total')})", "--time", prev_at),
+        "skill": (f"sum by (skill_name) ({d('cost_usage_USD_total', ['skill_name!=' + Q + Q])})",),
+        "plugin": (f"sum by (plugin_name) ({d('cost_usage_USD_total', ['plugin_name!=' + Q + Q])})",),
+        "tok": (f"sum by (type) ({d('token_usage_tokens_total')})",),
+        "active": (f"sum by (type) ({d('active_time_seconds_total')})",),
+        "loc": (f"sum by (type) ({d('lines_of_code_count_total')})",),
+        "edits": (f"sum by (decision) ({d('code_edit_tool_decision_total')})",),
+        "commits": (f"round(sum({d('commit_count_total')}))",),
+        "prs": (f"round(sum({d('pull_request_count_total')}))",),
+        "daily": (f"sum({d('cost_usage_USD_total', rng='1d')})", *daily_range),
+    }
+    with console.status(f"[cyan]Querying Prometheus ({window}, {len(queries)} queries in parallel)..."):
+        r = run_all(queries)
+    if not r["cost"]:
+        sys.exit(f"no data for user {user} in {window}")
+    return r
+
+
+def daily_points(r: dict[str, list[dict]]) -> list[tuple[datetime, float]]:
+    """(UTC day covered, cost) pairs, oldest first: a point closes the UTC day before it."""
+    daily = range_by(r["daily"], None).get("", {})
+    return [(datetime.fromtimestamp(ts - 86400, timezone.utc), v) for ts, v in sorted(daily.items())]
+
+
+def compare_text(cost: float, prev: float, window: str, by_model: dict[str, float],
+                 prev_by_model: dict[str, float]) -> list[tuple[str, Text]]:
+    """Summary rows comparing the window with the previous one of equal length."""
+    diff = cost - prev
+    sign = "+" if diff >= 0 else "-"
+    style = "red" if diff > 0 else "green" if diff < 0 else "grey70"
+    shown = f"{sign}${abs(diff):,.2f}" + (f" ({sign}{abs(diff) / prev * 100:.0f}%)" if prev > 0 else "")
+    rows = [(f"vs previous {window}", Text(shown, style=style))]
+    moves = {k: by_model.get(k, 0.0) - prev_by_model.get(k, 0.0) for k in set(by_model) | set(prev_by_model)}
+    if moves and diff != 0:
+        model, move = max(moves.items(), key=lambda kv: abs(kv[1]))
+        rows.append(("  driven by", Text(f"{short_model(model)} {'+' if move >= 0 else '-'}${abs(move):,.2f}", style=style)))
+    return rows
+
+
+def summary_panel(r: dict[str, list[dict]], sessions: list[tuple[str, float]], window: str,
+                  expand: bool = False) -> Panel:
+    cost = sum(v for _, v in sessions)
+    by_model = dict(grouped(r["cost"], "model"))
+    prev_by_model = dict(grouped(r["cost_prev"], "model"))
+    tok = dict(grouped(r["tok"], "type"))
+    active = dict(grouped(r["active"], "type"))
+    loc = dict(grouped(r["loc"], "type"))
+    edits = dict(grouped(r["edits"], "decision"))
+    tact, tcli = active.get("user", 0.0), active.get("cli", 0.0)
+    ctx = tok.get("cacheRead", 0.0) + tok.get("cacheCreation", 0.0) + tok.get("input", 0.0)
+    hit = 100 * tok.get("cacheRead", 0.0) / ctx if ctx else None
+    decided = sum(edits.values())
+    acc = 100 * edits.get("accept", 0.0) / decided if decided else None
+    days = daily_points(r)
+
+    def pct(v: float | None) -> Text:
+        if v is None:
+            return Text("-", style="grey50")
+        return Text(f"{v:.1f}%", style="green" if v >= 80 else "yellow" if v >= 50 else "red")
+
+    s = Table.grid(padding=(0, 2), expand=expand)
+    s.add_column(style="grey70")
+    s.add_column(justify="right", style="bold")
+    s.add_row(f"Total cost (rolling {window})", Text(money(cost), style="bold green"))
+    for label, text in compare_text(cost, sum(prev_by_model.values()), window, by_model, prev_by_model):
+        s.add_row(label, text)
+    if days:
+        s.add_row(f"Daily, UTC days ({len(days)}d)", Text(sparkline([v for _, v in days][-30:]), style="blue"))
+    s.add_row("Input tokens", f"{tok.get('input', 0) / 1e6:.2f} M")
+    s.add_row("Output tokens", f"{tok.get('output', 0) / 1e6:.2f} M")
+    s.add_row("Cache read", f"{tok.get('cacheRead', 0) / 1e6:,.0f} M")
+    s.add_row("Cache hit ratio", pct(hit))
+    s.add_row("Active time", f"{tact / 3600:.1f} h")
+    s.add_row("CLI processing", f"{tcli / 3600:.1f} h")
+    s.add_row("Leverage ratio", Text(f"{tcli / tact if tact else 0:.1f}x", style="bold cyan"))
+    s.add_row("Edit acceptance", pct(acc))
+    s.add_row("LOC added", Text(f"+{loc.get('added', 0):,.0f}", style="green"))
+    s.add_row("LOC removed", Text(f"-{loc.get('removed', 0):,.0f}", style="red"))
+    s.add_row("Commits", f"{val(r['commits']):,.0f}")
+    s.add_row("Pull requests", f"{val(r['prs']):,.0f}")
+    s.add_row("Sessions", f"{len(sessions)}")
+    s.add_row("Avg cost / session", money(cost / len(sessions)) if sessions else "-")
+    return Panel(s, title="[bold]Summary", border_style="green", expand=expand)
+
+
+class Card(NamedTuple):
+    title: str
+    color: str
+    rows: list[tuple[str, float]]
+    footer: str = ""
+    wide: bool = False  # long labels: give them the room, shrink the bar
+
+
+def card_panel(card: Card, height: int | None) -> Panel:
+    top = max(v for _, v in card.rows)
+    bar_width = 6 if card.wide else 10
+    longest = max(len(label) for label, _ in card.rows)
+    g = Table.grid(padding=(0, 1), expand=True)
+    # The label column gives way first (ellipsis); the bar keeps its width so it never clips.
+    g.add_column(no_wrap=True, overflow="ellipsis", ratio=1, min_width=min(longest, 12 if card.wide else 20))
+    g.add_column(no_wrap=True, width=bar_width)
+    g.add_column(justify="right", style="bold", no_wrap=True)
+    for label, v in card.rows:
+        g.add_row(Text(label), bar(v, top, bar_width, card.color), money(v))
+    body = Group(g, Text(card.footer, style="grey58")) if card.footer else g
+    return Panel(body, title=f"[bold]{card.title}", border_style=card.color, height=height, expand=True)
+
+
+def build_cards(r: dict[str, list[dict]], sessions: list[tuple[str, float]],
+                infos: dict[str, SessionInfo | None], window: str) -> list[Card]:
+    cards: list[Card] = []
+
+    def add(title: str, color: str, pairs: list[tuple[str, float]], limit: int = 8, **kw: object) -> None:
+        if pairs:
+            cards.append(Card(title, color, pairs[:limit], **kw))  # type: ignore[arg-type]
+
+    total = sum(v for _, v in sessions)
+    # Projects: sum the session costs by repository, the unattributed rest stays visible.
+    by_project: dict[str, float] = {}
+    unknown = 0.0
+    for sid, v in sessions:
+        info = infos.get(sid)
+        if info and info.project:
+            by_project[info.project] = by_project.get(info.project, 0.0) + v
+        else:
+            unknown += v
+    projects = sorted(by_project.items(), key=lambda kv: -kv[1])[:7]
+    if unknown > 0:
+        projects.append(("Unknown project", unknown))
+    attributed = 100 * (total - unknown) / total if total else 0.0
+
+    top3 = sum(v for _, v in sessions[:3])
+    top_rows = [((infos.get(sid) or SessionInfo("", "")).label or sid[:8], v) for sid, v in sessions[:5]]
+
+    days = daily_points(r)
+    shown = days[-8:]
+    today = datetime.now(timezone.utc).date()
+    day_rows = [(d.strftime("%a %d %b") + ("*" if d.date() == today else ""), v) for d, v in shown]
+    day_title = "UTC days"
+    if shown:
+        day_title += f" · {shown[0][0]:%d %b} to {shown[-1][0]:%d %b}"
+    # Short on purpose: the card height is fixed, so the footer must never wrap.
+    day_footer = "* partial day" + (f" · last {len(shown)} of {len(days)} days" if len(shown) < len(days) else "")
+
+    add("Cost by source", "green", grouped(r["cost"], "query_source"))
+    add("Cost by model", "magenta", grouped(r["cost"], "model"))
+    add(f"Cost by project · {attributed:.0f}% attributed", "bright_blue", projects, 8)
+    add("Cost by skill", "cyan", grouped(r["skill"], "skill_name"))
+    add("Cost by plugin", "yellow", grouped(r["plugin"], "plugin_name"))
+    add("Top sessions", "red", top_rows, wide=True,
+        footer=f"Top 3 sessions · {100 * top3 / total:.0f}% of total" if total else "")
+    add(day_title, "blue", day_rows, 8, footer=day_footer if any(lbl.endswith("*") for lbl, _ in day_rows) or len(shown) < len(days) else "")
+    return cards
+
+
+def user_layout(summary: Panel, cards: list[Card], narrow: bool) -> Group | Table:
+    """Wide terminals: summary left, cards two per row on a grid. Narrow: one column, stacked."""
+    if narrow:
+        return Group(summary, *[card_panel(c, None) for c in cards])
+    right = Table.grid(padding=(0, 1), expand=True)
+    right.add_column(ratio=1)
+    right.add_column(ratio=1)
+    for i in range(0, len(cards), 2):
+        pair = cards[i:i + 2]
+        height = max(len(c.rows) + (1 if c.footer else 0) for c in pair) + 2
+        panels = [card_panel(c, height) for c in pair]
+        right.add_row(*panels, *([""] if len(panels) == 1 else []))
+    layout = Table.grid(padding=(0, 1), expand=True)
+    layout.add_column(no_wrap=True)
+    layout.add_column(ratio=1)
+    layout.add_row(summary, right)
+    return layout
+
+
+NARROW_BELOW = 120
+
+
+def render_user(window: str, user: str, r: dict[str, list[dict]], infos: dict[str, SessionInfo | None],
+                sessions: list[tuple[str, float]]) -> None:
+    narrow = console.width < NARROW_BELOW
+    body = user_layout(summary_panel(r, sessions, window, expand=narrow), build_cards(r, sessions, infos, window), narrow)
+    console.print(Panel(body, title=f"[bold]Claude Code · {user}[/] · rolling last {window}",
+                        subtitle=CFG.get("subtitle", ""), border_style="magenta", expand=True))
+
+
+def user_view(window: str, user: str) -> None:
+    r = fetch_user(window, user)
+    # A series with no growth in the window is a session left open, not a session worked in.
+    sessions = [(sid, v) for sid, v in grouped(r["cost"], "session_id") if v > 0.0]
+    with console.status("[cyan]Reading local transcripts..."):
+        infos = resolve_sessions(sessions)
+    render_user(window, user, r, infos, sessions)
+
+
+# ── daily split ─────────────────────────────────────────────────────────────
+def daily_table(window: str, user: str) -> None:
+    """One row per rolling 24h step, same per-day expression as the summary (rng = 1d)."""
+    m = [user_matcher(user)]
+    now = int(time.time())
+    # Grafana snaps range queries to step boundaries: points land on 00:00 UTC and each one
+    # closes the UTC day before it. The end is pushed to tomorrow 00:00 to get today so far.
+    rng = ("--from", str(now - window_seconds(window)), "--to", str(now + 86400), "--step", "1d")
+
+    def d(metric: str) -> str:
+        return delta(metric, m, "1d")
+
+    with console.status("[cyan]Querying Prometheus (per day)..."):
+        r = run_all({
+            "cost": (f"sum({d('cost_usage_USD_total')})", *rng),
+            "tok": (f"sum by (type) ({d('token_usage_tokens_total')})", *rng),
+            "active": (f"sum by (type) ({d('active_time_seconds_total')})", *rng),
+            "loc": (f"sum by (type) ({d('lines_of_code_count_total')})", *rng),
+            "commits": (f"sum({d('commit_count_total')})", *rng),
+            "prs": (f"sum({d('pull_request_count_total')})", *rng),
+        })
+    cost = range_by(r["cost"], None).get("", {})
+    tok, active, loc = (range_by(r[k], "type") for k in ("tok", "active", "loc"))
+    commits = range_by(r["commits"], None).get("", {})
+    prs = range_by(r["prs"], None).get("", {})
+    stamps = sorted(cost)
+    if not stamps:
+        sys.exit(f"no data for user {user} in {window}")
+    top = max(cost.values())
+
+    def at(series_: dict[str, dict[float, float]], key: str, ts: float) -> float:
+        return series_.get(key, {}).get(ts, 0.0)
+
+    t = Table(box=box.SIMPLE_HEAD, header_style="bold magenta", pad_edge=False)
+    t.add_column("Day (UTC)", style="bold", no_wrap=True)
+    t.add_column("Cost", justify="right")
+    t.add_column("", no_wrap=True)
+    t.add_column("In", justify="right", style="blue")
+    t.add_column("Out", justify="right", style="blue")
+    t.add_column("Active", justify="right", style="cyan")
+    t.add_column("CLI", justify="right", style="cyan")
+    t.add_column("LOC", justify="right")
+    t.add_column("Commits", justify="right")
+    t.add_column("PRs", justify="right")
+    tot = dict.fromkeys(("cost", "tin", "tout", "tact", "tcli", "added", "removed", "commits", "prs"), 0.0)
+    for ts in stamps:
+        g = {
+            "cost": cost[ts], "tin": at(tok, "input", ts), "tout": at(tok, "output", ts),
+            "tact": at(active, "user", ts), "tcli": at(active, "cli", ts),
+            "added": at(loc, "added", ts), "removed": at(loc, "removed", ts),
+            "commits": commits.get(ts, 0.0), "prs": prs.get(ts, 0.0),
+        }
+        for k, v in g.items():
+            tot[k] += v
+        covered = datetime.fromtimestamp(ts - 86400, timezone.utc)
+        day = covered.strftime("%a %d %b") + (" · partial" if covered.date() == datetime.now(timezone.utc).date() else "")
+        t.add_row(day, Text(money(g["cost"]), style=heat(g["cost"], top)), bar(g["cost"], top, 16, heat(g["cost"], top)),
+                  f"{g['tin'] / 1e6:.2f} M", f"{g['tout'] / 1e6:.2f} M", f"{g['tact'] / 3600:.1f} h",
+                  f"{g['tcli'] / 3600:.1f} h",
+                  Text(f"+{g['added']:,.0f}", style="green") + Text(f" -{g['removed']:,.0f}", style="red"),
+                  f"{g['commits']:,.0f}", f"{g['prs']:,.0f}")
+    t.add_section()
+    t.add_row("Total", Text(money(tot["cost"]), style="bold green"), "", f"{tot['tin'] / 1e6:.2f} M",
+              f"{tot['tout'] / 1e6:.2f} M", f"{tot['tact'] / 3600:.1f} h", f"{tot['tcli'] / 3600:.1f} h",
+              Text(f"+{tot['added']:,.0f}", style="green") + Text(f" -{tot['removed']:,.0f}", style="red"),
+              f"{tot['commits']:,.0f}", f"{tot['prs']:,.0f}")
+    first = datetime.fromtimestamp(stamps[0] - 86400, timezone.utc)
+    last = datetime.fromtimestamp(stamps[-1] - 86400, timezone.utc)
+    console.print(Panel(Group(t, Text("UTC calendar days, 00:00-24:00. The day marked partial runs from 00:00 UTC to now.",
+                                      style="grey58")),
+                        title=f"[bold]Claude Code · {user}[/] · daily split · {first:%d %b} to {last:%d %b %Y} UTC",
+                        subtitle=CFG.get("subtitle", ""), border_style="magenta", expand=False))
+
+
+def main() -> None:
+    if len(sys.argv) > 1 and sys.argv[1] == "config":
+        config_cmd(sys.argv[2:])
+        return
+    ap = argparse.ArgumentParser(description="Claude Code usage per user from OTel metrics in Grafana",
+                                 epilog="claude-cost config init | show | set KEY VALUE")
+    ap.add_argument("window", nargs="?", default="24h", help="24h (default), 7d, 30d...")
+    ap.add_argument("--user", help="login without @domain: detailed view for that user")
+    ap.add_argument("--own", action="store_true", help="detailed view for default_user from the config")
+    ap.add_argument("--split", choices=["daily"], help="with --user/--own: one row per day")
+    args = ap.parse_args()
+    load_config()
+    if args.own:
+        if args.user:
+            sys.exit("--own and --user are exclusive")
+        args.user = CFG.get("default_user") or sys.exit("no default_user: claude-cost config set default_user <login>")
+    if args.split and not args.user:
+        sys.exit("--split needs --user or --own")
+    if not re.fullmatch(r"\d+[smhdw]", args.window):
+        sys.exit(f"invalid window: {args.window} (ex: 24h, 7d)")
+    if args.user and not re.fullmatch(r"[A-Za-z0-9._-]+", args.user):
+        sys.exit(f"invalid user: {args.user}")
+    if args.user and args.split == "daily":
+        daily_table(args.window, args.user)
+    elif args.user:
+        user_view(args.window, args.user)
+    else:
+        team_view(args.window)
+
+
+if __name__ == "__main__":
+    main()

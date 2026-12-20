@@ -501,6 +501,17 @@ setup_claude() {
         done
     fi
 
+    # Deploy CLI helpers (claude-cost...) into ~/.local/bin, which is already in PATH.
+    if [[ -d "${REPO_DIR}/apps/claude/bin" ]]; then
+        mkdir -p "${HOME}/.local/bin"
+        # Explicit list: the other files of bin/ are wired through settings.json, not PATH.
+        if [[ -f "${REPO_DIR}/apps/claude/bin/claude-cost" ]]; then
+            ln -sf "${REPO_DIR}/apps/claude/bin/claude-cost" "${HOME}/.local/bin/claude-cost"
+            chmod +x "${REPO_DIR}/apps/claude/bin/claude-cost"
+            log_success "Symlinked bin/claude-cost → ${HOME}/.local/bin/"
+        fi
+    fi
+
     # Deploy skills from the claude-skills clone, a sibling of this repo. Symlinked rather
     # than installed as a plugin to keep short names (/mr-open) and live edits.
     local skills_repo

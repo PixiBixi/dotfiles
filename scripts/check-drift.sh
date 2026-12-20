@@ -210,6 +210,11 @@ for conf in "${REPO_DIR}/apps/claude/config/"*.json; do
     check_file "apps/claude/config/${name}" "${HOME}/.claude/${name}" symlink
 done
 
+# CLI helpers, linked into ~/.local/bin by setup_claude().
+if [[ -f "${REPO_DIR}/apps/claude/bin/claude-cost" ]]; then
+    check_file "apps/claude/bin/claude-cost" "${HOME}/.local/bin/claude-cost" symlink
+fi
+
 # Skills live in the claude-skills repo, cloned next to this one by setup_claude().
 skills_repo="$(dirname "${REPO_DIR}")/claude-skills"
 if [[ -d "${skills_repo}/skills" ]]; then
