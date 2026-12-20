@@ -54,13 +54,40 @@ jobs:
                       names.update(entry.get(key, []))
               known[kind] = names
 
+          # A formula moved to a cask (or back) 404s on its old endpoint:
+          # read the tap migrations so it gets swapped, not dropped.
+          migrations = {}
+          for kind, resource, target_tap, target_kind in (
+              ("brew", "formula", "homebrew/cask", "cask"),
+              ("cask", "cask", "homebrew/core", "brew"),
+          ):
+              with urlopen(f"{api}/{resource}_tap_migrations.json", timeout=30) as response:
+                  for old, target in json.load(response).items():
+                      if target == target_tap or target.startswith(f"{target_tap}/"):
+                          new = target.removeprefix(target_tap).lstrip("/") or old
+                          migrations[(kind, old)] = (target_kind, new)
+
           brewfile = Path("packages/Brewfile")
+          lines = brewfile.read_text().splitlines(keepends=True)
+          present = {
+              m.groups() for m in (re.match(r'^\s*(brew|cask)\s+"([^"]+)"', l) for l in lines) if m
+          }
           kept = []
           removed = []
-          for line in brewfile.read_text().splitlines(keepends=True):
+          migrated = []
+          for line in lines:
               match = re.match(r'^\s*(brew|cask)\s+"([^"]+)"', line)
               if match:
                   kind, name = match.groups()
+                  target = migrations.get((kind, name))
+                  if "/" not in name and name not in known[kind] and target and target[1] in known[target[0]]:
+                      new_kind, new_name = target
+                      print(f"::warning::Migrated {kind} {name} -> {new_kind} {new_name}")
+                      migrated.append(f"{kind}: {name} -> {new_kind}: {new_name}\n")
+                      if (new_kind, new_name) not in present:
+                          present.add((new_kind, new_name))
+                          kept.append(f'{new_kind} "{new_name}"\n')
+                      continue
                   if "/" not in name and name not in known[kind]:
                       resource = "formula" if kind == "brew" else "cask"
                       url = f"{api}/{resource}/{quote(name, safe='')}.json"
@@ -77,21 +104,29 @@ jobs:
                           print(f"::warning::Keeping {name}: {error}")
               kept.append(line)
 
-          if removed:
+          if removed or migrated:
               brewfile.write_text("".join(kept))
           Path("removed_packages.txt").write_text("".join(removed))
+          Path("migrated_packages.txt").write_text("".join(migrated))
           PYTHON
 
       - name: Write job summary
         run: |
           {
             echo "### Homebrew formulas and casks"
+            if [ -s migrated_packages.txt ]; then
+              echo "Migrated (moved between formula and cask):"
+              echo '```'
+              cat migrated_packages.txt
+              echo '```'
+            fi
             if [ -s removed_packages.txt ]; then
               echo "Removed (no longer available):"
               echo '```'
               cat removed_packages.txt
               echo '```'
-            else
+            fi
+            if [ ! -s migrated_packages.txt ] && [ ! -s removed_packages.txt ]; then
               echo "All formulas and casks valid ✓"
             fi
             echo ""
@@ -106,6 +141,7 @@ jobs:
           path: |
             packages/Brewfile
             removed_packages.txt
+            migrated_packages.txt
 
   # ── PR ────────────────────────────────────────────────────────────────────
   create-pr:
@@ -137,12 +173,19 @@ jobs:
             echo "## Weekly software validity check"
             echo ""
             echo "### Homebrew formulas and casks"
+            if [ -s /tmp/brew-results/migrated_packages.txt ]; then
+              echo "Migrated (moved between formula and cask):"
+              echo '```'
+              cat /tmp/brew-results/migrated_packages.txt
+              echo '```'
+            fi
             if [ -s /tmp/brew-results/removed_packages.txt ]; then
               echo "Removed (no longer available):"
               echo '```'
               cat /tmp/brew-results/removed_packages.txt
               echo '```'
-            else
+            fi
+            if [ ! -s /tmp/brew-results/migrated_packages.txt ] && [ ! -s /tmp/brew-results/removed_packages.txt ]; then
               echo "All formulas and casks valid ✓"
             fi
             echo ""
@@ -154,7 +197,7 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           branch: chore/weekly-software-check
-          commit-message: "chore: remove unavailable Homebrew packages"
+          commit-message: "chore: update unavailable Homebrew packages"
           title: "chore: weekly software validity check"
           body-path: /tmp/pr_body.txt
           add-paths: packages/Brewfile
