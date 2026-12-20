@@ -158,6 +158,7 @@ Déployées sur le `$PATH` depuis [`config/.local/bin/`](config/.local/bin/).
 | [`tg-run`](#tg-run) | Runner Terragrunt à sortie lisible |
 | [`helm-charts-update`](#helm-charts-update) | Passe les charts Helm locaux à la dernière version |
 | [`close-done-tabs`](#close-done-tabs) | Ferme les onglets Chrome des MR, jobs CI et tickets Jira terminés |
+| [`pullparallel`](#pullparallel) | Pull fast-forward de tous les repos d'un dossier, une ligne de statut par repo |
 | [`wezterm-claude-picker`](#wezterm) | Sélecteur fzf des sessions Claude de toutes les fenêtres (`Cmd+P`) |
 | [`wezterm-pane-picker`](#wezterm) | Sélecteur fzf des panes WezTerm (sans raccourci) |
 | [`wezterm-restore`](#wezterm) | Restaure onglets et sessions Claude |
@@ -203,6 +204,24 @@ Lit les onglets Chrome (déchargés compris) et ferme ceux dont l'objet est term
 close-done-tabs -n   # dry run : liste par état, ne ferme rien
 close-done-tabs      # ferme
 ```
+
+### `pullparallel`
+
+`git pull --ff-only` en parallèle sur chaque repo sous le dossier (`.terragrunt-cache`, `.terraform` et `node_modules` exclus). Une ligne par repo au fil de l'eau, puis un résumé et les échecs groupés par cause ; les logs complets des échecs restent dans un dossier temporaire. Le credential gitlab.com est lu une fois et servi à tous les fetchs, sans relancer le helper `glab` à chaque repo.
+
+| Statut | Sens |
+|---|---|
+| `✓` | Mis à jour : branche, range, commits, fichiers |
+| `✗` | Échec : remote introuvable, upstream supprimé, divergé, changements locaux, tag déplacé... |
+| `⊘` | Ignoré : detached HEAD ou branche sans upstream |
+| `·` | Déjà à jour, affiché seulement avec `-v` |
+
+| Option | Effet |
+|---|---|
+| `-j N` | Pulls en parallèle (défaut 30) |
+| `-v` | Affiche aussi les repos à jour |
+| `-d FILE` | Écrit les durées par repo (TSV, plus lent en premier) |
+| `dir` | Dossier à parcourir (défaut : courant) |
 
 ---
 

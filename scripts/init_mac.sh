@@ -313,6 +313,7 @@ setup_dotfiles() {
         "config/.local/bin/wezterm-claude-picker"
         "config/.local/bin/wezterm-restore"
         "config/.local/bin/close-done-tabs"
+        "config/.local/bin/pullparallel"
     )
 
     for src_rel in "${symlink_files[@]}"; do

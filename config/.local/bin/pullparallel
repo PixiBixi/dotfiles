@@ -1,0 +1,117 @@
+#!/usr/bin/env zsh
+# Usage: pullparallel [-v] [-j N] [-d FILE] [dir]: fast-forward pull of every git repo under dir, one live line per repo.
+# Status comes from the pull output only: extra git calls per repo cost ~22s on 1873 repos.
+# -d writes per-repo timings (TSV, slowest first) to FILE.
+
+main() {
+	emulate -L zsh
+	zmodload zsh/datetime
+	local t_begin=$EPOCHREALTIME
+	local -a o_verbose o_jobs o_debug repos
+	zparseopts -D -E -- v=o_verbose j:=o_jobs d:=o_debug || return 1
+	local jobs=${o_jobs[2]:-30} debug=${o_debug[2]:+${o_debug[2]:a}}
+	local -x PULLPARALLEL_DEBUG=${debug:+1}
+	# fd walks the tree multi-threaded: 2.40s -> 0.31s on ~/Documents/perso/git.
+	# -u is required (fd skips .git as hidden and gitignored); tool caches hold throwaway clones.
+	repos=(${(f)"$(fd -Hu -t d '^\.git$' --format '{//}' -E .terragrunt-cache -E .terraform -E node_modules ${1:+"$1"})"})
+	(( ${#repos} )) || { print -u2 "pullparallel: no git repo under ${1:-.}"; return 1 }
+	local t_fd=$EPOCHREALTIME
+
+	# One glab + keychain helper run per fetch saturates securityd: resolve the gitlab.com
+	# credential once and serve it from the env (not argv) for this run; other hosts use osxkeychain.
+	local -a cred=(${(f)"$(printf 'protocol=https\nhost=gitlab.com\n\n' | GIT_TERMINAL_PROMPT=0 git credential fill 2> /dev/null)"})
+	local -x PULLPARALLEL_USER=${${(M)cred:#username=*}#username=} PULLPARALLEL_PASS=${${(M)cred:#password=*}#password=}
+	if [[ -n $PULLPARALLEL_PASS ]]; then
+		local -x GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= \
+			GIT_CONFIG_KEY_1=credential.helper \
+			GIT_CONFIG_VALUE_1='!f() { [ "$1" = get ] || exit 0; in=$(cat); case $in in *host=gitlab.com*) printf "username=%s\npassword=%s\n" "$PULLPARALLEL_USER" "$PULLPARALLEL_PASS" ;; *) printf "%s\n" "$in" | git credential-osxkeychain get ;; esac; }; f'
+	fi
+
+	# Runs once per repo under xargs -P: prints exactly one "status<TAB>repo<TAB>detail[<TAB>t0<TAB>t1]" line.
+	local worker
+	read -r -d '' worker <<-'EOF'
+	log_dir=$1 repo=$2
+	export GIT_TERMINAL_PROMPT=0 LC_ALL=C
+	[ -n "$PULLPARALLEL_DEBUG" ] && t0=$(gdate +%s.%N)
+	emit() {
+		[ -n "$PULLPARALLEL_DEBUG" ] && t1=$(gdate +%s.%N)
+		printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$repo" "$2" "$t0" "$t1"
+	}
+	if out=$(git -C "$repo" pull --ff-only --no-rebase --stat 2>&1); then
+		range=$(printf '%s\n' "$out" | sed -n 's/^Updating \([0-9a-f]*\.\.[0-9a-f]*\)$/\1/p')
+		[ -z "$range" ] && { emit ok 'up to date'; exit 0; }
+		n=$(git -C "$repo" rev-list --count "$range"); s=s; [ "$n" = 1 ] && s=
+		stat=$(printf '%s\n' "$out" | awk '/ files? changed/ {
+			for (i = 1; i <= NF; i++) { if ($(i+1) ~ /^files?$/) f = $i; if ($(i+1) ~ /^insertion/) a = $i; if ($(i+1) ~ /^deletion/) d = $i }
+			printf "%d files +%d -%d", f, a, d }')
+		emit updated "$(git -C "$repo" symbolic-ref -q --short HEAD) $range  +$n commit$s, $stat"
+		exit 0
+	fi
+	case $out in
+		*'not currently on a branch'*) emit skip 'detached HEAD'; exit 0 ;;
+		*'no tracking information'*) emit skip 'no upstream'; exit 0 ;;
+	esac
+	printf '%s\n' "$out" > "$log_dir/$(printf '%s' "$repo" | tr '/' '_').log"
+	case $out in
+		*'repository'*'not found'*|*'does not appear to be a git repository'*) reason='remote repository not found (deleted or moved)' ;;
+		*'Not possible to fast-forward'*|*'Diverging branches'*) reason='diverged from upstream' ;;
+		*'but no such ref was fetched'*) reason='upstream branch deleted on the remote' ;;
+		*'would be overwritten'*) reason='local changes would be overwritten' ;;
+		*'unmerged files'*|*'unfinished merge'*) reason='unmerged files, conflict in progress' ;;
+		*'.lock'*'File exists'*) reason='stale .lock file under .git' ;;
+		*'case-insensitive filesystem'*) reason='remote refs clash on a case-insensitive filesystem' ;;
+		*'but expected'*) reason='ref moved during fetch, retry' ;;
+		*'would clobber existing tag'*) reason='remote moved a tag, refresh with: git fetch --tags --force' ;;
+		*'Authentication failed'*|*'terminal prompts disabled'*|*'Permission denied'*) reason='authentication failed' ;;
+		*'Could not resolve host'*|*'unable to access'*) reason='network error' ;;
+		*) reason=$({ printf '%s\n' "$out" | grep -m1 -E '^(fatal|error):| ! \[' || printf '%s\n' "$out" | head -n1; } | sed -E 's/^(fatal|error): //') ;;
+	esac
+	emit fail "$reason"
+	EOF
+
+	local -A mark=(updated $'\e[32m✓' fail $'\e[31m✗' skip $'\e[33m⊘' ok $'\e[2m·') count reasons
+	local width=0 cols=${COLUMNS:-0} repo st detail name
+	for repo in $repos; do (( ${#${repo#./}} > width )) && width=${#${repo#./}}; done
+	(( width > 50 )) && width=50
+	# zsh sets COLUMNS=0 without a tty: a negative slice would then cut the end of every detail.
+	(( cols > width + 20 )) || cols=100000
+	local log_dir=$(mktemp -d "${${TMPDIR:-/tmp}%/}/pullparallel.XXXXXX")
+	local start=$EPOCHREALTIME n_done=0 t0 t1
+	local -a timings
+	while IFS=$'\t' read -r st repo detail t0 t1; do
+		(( n_done++ ))
+		[[ -n $debug && -n $t1 ]] && timings+=("$(printf '%.2f\t%.2f\t%.2f\t%s\t%s\t%s' \
+			$(( t1 - t0 )) $(( t0 - start )) $(( t1 - start )) $st "${repo#./}" "$detail")")
+		(( count[$st]++ ))
+		[[ $st == fail ]] && (( reasons[$detail]++ ))
+		if [[ $st != ok || -n $o_verbose ]]; then
+			# Long paths keep their tail, the part that names the repo.
+			name=${repo#./}
+			(( ${#name} > width )) && name="…${name: -$(( width - 1 ))}"
+			printf '\r\e[K%s %-*s\e[0m  %s\n' "${mark[$st]}" $width "$name" "${detail[1,cols-width-5]}"
+		fi
+		[[ -t 1 ]] && printf '\r\e[K\e[2m[%d/%d]\e[0m' $n_done ${#repos}
+	done < <(print -rN -- $repos | xargs -0 -P "$jobs" -n1 sh -c "$worker" _ "$log_dir")
+	[[ -t 1 ]] && printf '\r\e[K'
+
+	printf '\n%d repos: %d updated, %d up to date, %d skipped, %d failed (%.1fs)\n' ${#repos} \
+		${count[updated]:-0} ${count[ok]:-0} ${count[skip]:-0} ${count[fail]:-0} $(( EPOCHREALTIME - start ))
+	(( n_done < ${#repos} )) && print -u2 "pullparallel: $(( ${#repos} - n_done )) repos gave no result"
+	if [[ -n $debug ]]; then
+		{
+			printf '# jobs=%d repos=%d fd=%.2fs credential=%.2fs pulls=%.2fs\n' $jobs ${#repos} \
+				$(( t_fd - t_begin )) $(( start - t_fd )) $(( EPOCHREALTIME - start ))
+			printf 'duration\tstart\tend\tstatus\trepo\tdetail\n'
+			print -rl -- $timings | sort -t $'\t' -k1,1 -rn
+		} > $debug
+		print "Debug log: $debug"
+	fi
+	if (( ${count[fail]:-0} )); then
+		for detail in ${(k)reasons}; do printf '%5d  %s\n' ${reasons[$detail]} "$detail"; done | sort -rn
+		print "Failure logs: $log_dir"
+		return 1
+	fi
+	command rm -rf -- "$log_dir"
+}
+
+main "$@"
