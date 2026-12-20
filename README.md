@@ -207,7 +207,7 @@ close-done-tabs      # ferme
 
 ### `pullparallel`
 
-`git pull --ff-only` en parallèle sur chaque repo sous le dossier (`.terragrunt-cache`, `.terraform` et `node_modules` exclus). Une ligne par repo au fil de l'eau, puis un résumé et les échecs groupés par cause ; les logs complets des échecs restent dans un dossier temporaire. Le credential gitlab.com est lu une fois et servi à tous les fetchs, sans relancer le helper `glab` à chaque repo.
+`git pull --ff-only` en parallèle sur chaque repo sous le dossier (caches exclus : `.terragrunt-cache`, `.terraform`, `node_modules`, `.build` et `DerivedData` de Swift). Une ligne par repo au fil de l'eau, puis un résumé et les échecs groupés par cause ; les logs complets des échecs restent dans un dossier temporaire. Le credential gitlab.com est lu une fois et servi à tous les fetchs, sans relancer le helper `glab` à chaque repo.
 
 | Statut | Sens |
 |---|---|
