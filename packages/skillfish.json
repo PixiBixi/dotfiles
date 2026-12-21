@@ -6,7 +6,6 @@
     "grafana/gcx/claude-plugin/skills/gcx",
     "blader/humanizer",
     "grafana/gcx/claude-plugin/skills/investigate-alert",
-    "jamie-bitflight/claude_skills/plugins/python3-development/skills/python3-development",
     "lufox-digital/retro-skill/skills/retro",
     "cloudflare/security-audit-skill/skills/security-audit",
     "grafana/gcx/claude-plugin/skills/setup-gcx"
