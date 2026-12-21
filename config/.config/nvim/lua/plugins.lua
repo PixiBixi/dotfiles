@@ -1,94 +1,54 @@
--- Plugin management with Packer
+-- Plugin management with lazy.nvim. Versions are pinned in lazy-lock.json.
 
--- Auto-install packer if not present
-local fn = vim.fn
-local install_path = fn.stdpath('data')..'/site/pack/packer/start/packer.nvim'
-if fn.empty(fn.glob(install_path)) > 0 then
-	packer_bootstrap = fn.system({
-		'git', 'clone', '--depth', '1',
-		'https://github.com/wbthomason/packer.nvim',
-		install_path
+local lazypath = vim.fn.stdpath('data') .. '/lazy/lazy.nvim'
+if not vim.uv.fs_stat(lazypath) then
+	local out = vim.fn.system({
+		'git', 'clone', '--filter=blob:none', '--branch=stable',
+		'https://github.com/folke/lazy.nvim.git', lazypath,
 	})
-	vim.cmd [[packadd packer.nvim]]
+	if vim.v.shell_error ~= 0 then
+		error('Failed to clone lazy.nvim:\n' .. out)
+	end
 end
+vim.opt.rtp:prepend(lazypath)
 
--- Auto-reload on plugins.lua save
-vim.cmd [[
-	augroup packer_user_config
-		autocmd!
-		autocmd BufWritePost plugins.lua source <afile> | PackerSync
-	augroup end
-]]
-
--- Use protected call
-local status_ok, packer = pcall(require, "packer")
-if not status_ok then
-	return
-end
-
--- Packer configuration
-packer.init {
-	display = {
-		open_fn = function()
-			return require("packer.util").float { border = "rounded" }
-		end,
-	},
-	git = {
-		clone_timeout = 300
-	}
-}
-
--- Load impatient early for performance
-pcall(require, 'impatient')
-
--- Plugin definitions
-return packer.startup(function(use)
-	-- Core
-	use 'wbthomason/packer.nvim'
-	use 'lewis6991/impatient.nvim'
-
+require('lazy').setup({
 	-- Git integration
-	use 'tpope/vim-fugitive'
-	use { 'lewis6991/gitsigns.nvim', requires = { 'nvim-lua/plenary.nvim' } }
+	'tpope/vim-fugitive',
+	'lewis6991/gitsigns.nvim',
 
 	-- UI
-	use 'navarasu/onedark.nvim'
-	use 'nvim-lualine/lualine.nvim'
-	use {'akinsho/bufferline.nvim', tag = "*", requires = 'kyazdani42/nvim-web-devicons'}
-	use {
-		'kyazdani42/nvim-tree.lua',
-		requires = { 'kyazdani42/nvim-web-devicons' },
-		config = function() require'nvim-tree'.setup {} end
-	}
+	'navarasu/onedark.nvim',
+	'nvim-lualine/lualine.nvim',
+	{ 'akinsho/bufferline.nvim', version = '*', dependencies = { 'nvim-tree/nvim-web-devicons' } },
+	{ 'nvim-tree/nvim-tree.lua', dependencies = { 'nvim-tree/nvim-web-devicons' }, opts = {} },
 
 	-- Fuzzy finder
-	use { 'nvim-telescope/telescope.nvim', requires = { 'nvim-lua/plenary.nvim' } }
-	use {'nvim-telescope/telescope-fzf-native.nvim', run = 'make' }
+	{ 'nvim-telescope/telescope.nvim', dependencies = { 'nvim-lua/plenary.nvim' } },
+	{ 'nvim-telescope/telescope-fzf-native.nvim', build = 'make' },
 
 	-- Editing
-	use 'Raimondi/delimitMate'
-	use 'lukas-reineke/indent-blankline.nvim'
+	'Raimondi/delimitMate',
+	'lukas-reineke/indent-blankline.nvim',
 
 	-- Syntax & Language support
-	use 'hashivim/vim-terraform'
-	use 'Joorem/vim-haproxy'
-	use 'pearofducks/ansible-vim'
-	use 'towolf/vim-helm'
+	'hashivim/vim-terraform',
+	'Joorem/vim-haproxy',
+	'pearofducks/ansible-vim',
+	'towolf/vim-helm',
 
-	-- LSP & Completion
-	use 'williamboman/mason.nvim'
-	use 'hrsh7th/nvim-cmp'
-	use 'hrsh7th/cmp-nvim-lsp'
-	use 'hrsh7th/cmp-buffer'
-	use 'saadparwaiz1/cmp_luasnip'
-	use 'onsails/lspkind-nvim'
-	use 'L3MON4D3/LuaSnip'
+	-- Completion
+	'hrsh7th/nvim-cmp',
+	'hrsh7th/cmp-nvim-lsp',
+	'hrsh7th/cmp-buffer',
+	'saadparwaiz1/cmp_luasnip',
+	'L3MON4D3/LuaSnip',
 
 	-- Utilities
-	use { 'dstein64/vim-startuptime' }
-
-	-- Automatically set up configuration after cloning packer.nvim
-	if packer_bootstrap then
-		require('packer').sync()
-	end
-end)
+	'dstein64/vim-startuptime',
+}, {
+	ui = { border = 'rounded' },
+	change_detection = { notify = false },
+	-- No plugin needs luarocks: without this, lazy tries to build its own Lua
+	rocks = { enabled = false },
+})

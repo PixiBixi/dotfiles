@@ -1,16 +1,4 @@
--- LSP configuration with Mason
-
--- Mason setup for LSP management (install tools only)
-require('mason').setup({
-	ui = {
-		border = 'rounded',
-		icons = {
-			package_installed = "✓",
-			package_pending = "➜",
-			package_uninstalled = "✗"
-		}
-	}
-})
+-- LSP configuration. The servers come from the Brewfile.
 
 -- LSP capabilities
 local capabilities = vim.lsp.protocol.make_client_capabilities()

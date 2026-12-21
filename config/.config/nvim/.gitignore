@@ -1,10 +1,5 @@
-# Packer compiled file (auto-generated)
-plugin/packer_compiled.lua
-
 # Undo history (local)
 undo-dir/
 
 # Claude Code local settings
 .claude/
-undo-dir/
-undo-dir/
