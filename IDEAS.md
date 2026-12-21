@@ -12,7 +12,6 @@ Ranked by gain over effort:
 
 | Idea | Seen in | Effort |
 |---|---|---|
-| Run the existing pre-commit hooks in CI on every push (today only local) | alrra (shellcheck + markdownlint + link check on macos-latest) | low |
 | GCP helpers: `gcurl` / `runcurl` aliases (curl with an access or identity token) | ahmetb `zsh_aliases.inc` | low |
 | `kubecolor` aliased to `kubectl` only when installed | ahmetb `.zshrc` (`has'kubecolor'`) | low |
 | A `kdebug` alias running a toolbox pod | caarlos0 `fish/config.fish` | low |

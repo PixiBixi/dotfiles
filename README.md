@@ -275,6 +275,7 @@ macOS demande une confirmation par extension à la première exécution. Les rel
 |---|---|---|
 | Binaire | installeur natif | step `claude-code` |
 | `CLAUDE.md`, `settings.json`, `keybindings.json` | `apps/claude/` | symlinks dans `~/.claude/` (`setup_claude()`) |
+| Règles `autoMode` | `~/.config/claude/automode.json`, hors de ce repo public | filtre git `claude-automode` : injectées au checkout, retirées des commits |
 | Hooks et leur config | `apps/claude/hooks/`, `apps/claude/config/` | symlinks dans `~/.claude/` |
 | Skills locales et upstream | [PixiBixi/claude-skills](https://github.com/PixiBixi/claude-skills), cloné à côté de ce repo | symlinks dans `~/.claude/skills/` |
 | Skills externes | `packages/skillfish.json`, `tickler` | `install_claude_skills()` |
@@ -330,7 +331,7 @@ Le premier run demande l'autorisation d'automatiser Slack (Réglages, Confidenti
 | `make check` | Dry-run des diffs de skills dans le clone `claude-skills` |
 | `make drift` | Dérive entre le repo et `$HOME` (`scripts/check-drift.sh`) |
 
-`make drift` compare `config/` et `apps/claude/` avec `$HOME`, et vérifie les index krew et les plugins Claude déclarés.
+`make drift` compare `config/` et `apps/claude/` avec `$HOME`, et vérifie les index krew, les plugins Claude déclarés et les règles `autoMode`.
 
 ### Auditer le Brewfile
 
@@ -351,14 +352,14 @@ brew uses --installed <package>   # requis par un autre ? à vérifier avant uni
 
 ### Qualité
 
-Hooks prek : `gitleaks`, `shellcheck`, `shfmt`, `markdownlint`, `yamllint`, `prettier`, `conventional-pre-commit`.
+Hooks prek : `gitleaks`, `no-automode`, `shellcheck`, `shfmt`, `markdownlint`, `yamllint`, `prettier`, `conventional-pre-commit`.
 
 ```bash
 prek run --all-files
 prek update
 ```
 
-À chaque push sur `master` et sur chaque PR, [`pre-commit`](.github/workflows/pre-commit.yml) rejoue les mêmes hooks sur tout le repo avec `j178/prek-action` (environnements de hooks mis en cache dans `~/.cache/prek`).
+À chaque push sur `master` et sur chaque PR, [`pre-commit`](.github/workflows/pre-commit.yml) rejoue les mêmes hooks sur tout le repo avec `j178/prek-action` (environnements de hooks mis en cache dans `~/.cache/prek`), puis scanne tous les fichiers avec `gitleaks`. Renovate met à jour les versions des hooks.
 
 Chaque lundi, [`weekly-software-check`](.github/workflows/weekly-software-check.yml) vérifie que les formulas et casks du `Brewfile` existent toujours et ouvre une PR pour retirer les entrées mortes.
 
