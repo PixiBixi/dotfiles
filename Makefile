@@ -4,14 +4,14 @@ SKILLS_REPO := $(abspath $(ROOT_DIR)../claude-skills)
 
 .DEFAULT_GOAL := help
 
-.PHONY: help update update-brew update-krew-indexes update-npm update-gems update-skills update-claude-skills update-claude-plugins check drift
+.PHONY: help update update-brew update-krew-indexes update-skills update-claude-skills update-claude-plugins check drift
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
 
-update: update-brew update-krew-indexes update-npm update-gems update-skills update-claude-skills update-claude-plugins ## Update all (brew, krew indexes, npm, gems, skills, Claude plugins)
+update: update-brew update-krew-indexes update-skills update-claude-skills update-claude-plugins ## Update all (brew, krew indexes, skills, Claude plugins)
 
-update-brew update-krew-indexes update-npm update-gems: SHELL := /bin/bash
+update-brew update-krew-indexes: SHELL := /bin/bash
 
 # Stage each list next to its destination so the final rename is atomic.
 begin_package_update = set -eo pipefail; tmp=$$(mktemp "$$dest.XXXXXX"); trap 'rm -f "$$tmp"' EXIT;
@@ -32,18 +32,6 @@ update-krew-indexes: ## Dump custom krew indexes → packages/krew-indexes.txt (
 			echo '# Any Brewfile entry prefixed `<index>/` needs its index registered first.'; \
 			kubectl-krew index list | awk 'NR > 1 && $$1 != "default" {print $$1, $$2}' | sort; \
 		} > "$$tmp"; \
-		$(finish_package_update)
-	@echo "Done."
-
-update-npm: ## Dump global npm packages → packages/npm.txt
-	@dest="$(PKGS_DIR)npm.txt"; $(begin_package_update) \
-		npm list -g --depth=0 --json | python3 -c "import json,sys; [print(k) for k in sorted(json.load(sys.stdin).get('dependencies',{})) if k != 'npm']" > "$$tmp"; \
-		$(finish_package_update)
-	@echo "Done."
-
-update-gems: ## Dump installed gems → packages/gems.txt (skips stdlib default: gems)
-	@dest="$(PKGS_DIR)gems.txt"; $(begin_package_update) \
-		gem list --local | python3 -c "import re,sys; [print('{} --version {}'.format(m.group(1),v)) for line in sys.stdin for m in [re.match(r'^(\S+) \((.+)\)',line.strip())] if m for v in [m.group(2).split(',')[0].strip()] if not v.startswith('default:')]" | sort > "$$tmp"; \
 		$(finish_package_update)
 	@echo "Done."
 
