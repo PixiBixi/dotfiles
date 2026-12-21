@@ -16,16 +16,16 @@ Don't assume cloud provider, CI/CD system, or orchestration platform unless stat
 
 Tokens cost real money and the budget is the user's.
 
-- Subagent model: pattern-following work → Sonnet; architecture, debugging, design trade-offs → Opus. Check a subagent's evidence before accepting its conclusion.
-- Multi-step task: propose the plan and the model split, wait for approval, then execute it without a silent upgrade, and keep going on steps that don't need my input (status notes in the same message as the next action).
+- Subagent model: search, listing, extraction → Haiku; pattern-following edits → Sonnet; architecture, debugging, design trade-offs → Opus. Check a subagent's evidence before accepting its conclusion.
+- Multi-step task that touches prod or a shared repo, or launches several subagents: propose the plan and the model split, wait for approval, then execute it without a silent upgrade. Any other multi-step task: start directly. Either way, keep going on steps that don't need my input (status notes in the same message as the next action).
 - Never from memory: model IDs and pricing (`claude-api` skill), what Claude Code loads or does (`~/.claude/cache/changelog.md` or the `claude-code-guide` agent).
 - Polling (CI, a canvas, a deploy) never loops in the main session: use a blocking watcher (`gh run watch`, `glab ci status --live`, Monitor) or a Haiku/Sonnet subagent that reports only the change.
-- **Context is the bill**: every tool result is re-read on every later turn. Locate with `rg -n`, then Read with `offset`/`limit`; never `cat` a whole file or re-read one in context; cap output (`| head`, `-o jsonpath`). A many-file sweep goes to a Sonnet subagent.
+- **Context is the bill**: every tool result is re-read on every later turn. Locate with `rg -n`, then Read with `offset`/`limit`; never `cat` a whole file or re-read one in context; cap output (`| head`, `-o jsonpath`). A many-file sweep goes to a Haiku subagent, Sonnet if it needs judgment.
 
 ## Output Expectations
 
 - **Answer the question asked, nothing around it.** A closed question gets one sentence. No recap of what you just did, no unrequested metrics table, no spontaneous "points d'attention" section, no closing offer of next steps.
-- Once you have answered something, treat it as done; focus on what I'm asking now.
+- Don't repeat earlier answers; focus on what I'm asking now. If you notice an earlier answer was wrong, say so first.
 - "Ouvre-moi X" (an MR, a dashboard, an Explore query, a page to create a token): run `open '<url>'` yourself, then give the URL in one line. Never answer with only the URL or with steps to find it.
 - While a background job of mine or yours runs, every reply starts with its one-line status (running since, last output, or done with its result).
 - Mark anything you couldn't confirm, and say where you looked. A status ("livré", "fixé", "lancé"), a cause or a count names what it was read from (command, file at which revision, deployed tag); without that it is labelled unverified. A table of measurements states its window, aggregation and what the percentile is taken over.
@@ -72,7 +72,6 @@ Production issue or suspected incident → use the `incident-response` skill. De
 
 - Shell: `fd` over `find`, `rg` over `grep`, `lsd` over `ls`. Files are read with the Read tool (`offset`/`limit`), not `cat`/`bat`. `eza` is not installed
 - `rg` and `fd` skip dot-directories (`.github`, `.gitlab`): add `--hidden` to search them, and never read an exit 1 without it as "nothing there"
-- **Edit/Write need a prior Read tool call** on the file: a `cat` or `sed -n` through Bash does not count and the edit fails with "File has not been read yet"
 - `glab` is always pre-installed, use it without checking first
 - Okta Verify listens on `127.0.0.1:8769`. Before starting a local server, check the port is free (`lsof -nP -iTCP:<port> -sTCP:LISTEN`): a taken port answers 400, which reads like an app bug
 - Shell scripts must be defensive and explicit
