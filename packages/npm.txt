@@ -1,6 +1,0 @@
-@google/gemini-cli
-aws-cdk
-corepack
-dockerfile-language-server-nodejs
-markdownlint
-yaml-sort
