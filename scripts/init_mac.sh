@@ -14,6 +14,9 @@ REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 readonly SCRIPT_DIR
 readonly REPO_DIR
 
+# shellcheck source=scripts/dotfiles.sh
+source "${SCRIPT_DIR}/dotfiles.sh"
+
 # Logging functions
 log_info() {
     echo -e "${BLUE}▶${NC} $*"
@@ -300,45 +303,11 @@ install_zsh_plugins() {
 setup_dotfiles() {
     log_info "Setting up dotfiles..."
 
-    # Non-machine-specific: symlink so live and repo stay in sync
-    local symlink_files=(
-        "config/.zshrc"
-        "config/.bashrc"
-        "config/.config/shell/env.sh"
-        "config/.zsh_alias"
-        "config/.zsh_functions"
-        "config/.zsh_mac"
-        "config/.zsh_linux"
-        "config/.wezterm.lua"
-        "config/.markdownlint.json"
-        "config/.gitconfig"
-        "config/.gitconfig_perso"
-        "config/.tmux.conf"
-        "config/.config/git/allowed_signers"
-        "config/.config/git/ignore"
-        "config/.config/mpv/mpv.conf"
-        "config/.local/bin/tg-run"
-        "config/.local/bin/helm-charts-update"
-        "config/.local/bin/wezterm-pane-picker"
-        "config/.local/bin/wezterm-claude-picker"
-        "config/.local/bin/wezterm-restore"
-        "config/.local/bin/close-done-tabs"
-        "config/.local/bin/pullparallel"
-    )
-
-    for src_rel in "${symlink_files[@]}"; do
+    local src_rel
+    for src_rel in "${SYMLINK_FILES[@]}"; do
         deploy_file symlink "${src_rel}"
     done
-
-    # Machine-specific: copy (do not symlink, differs per machine)
-    # slack-restart.sh is here for another reason: a launchd agent has no TCC
-    # rights on ~/Documents, so a symlink into the repo exits 126. Keep it a copy.
-    local copy_files=(
-        "config/.gitconfig_work"
-        "config/.local/bin/slack-restart.sh"
-    )
-
-    for src_rel in "${copy_files[@]}"; do
+    for src_rel in "${COPY_FILES[@]}" "${MACHINE_FILES[@]}"; do
         deploy_file copy "${src_rel}"
     done
 }
@@ -618,7 +587,7 @@ install_claude_plugins() {
     done < <(jq -r '.enabledPlugins // {} | to_entries[] | select(.value == true) | .key' "${settings}")
 }
 
-# Setup Neovim with Mason
+# Setup Neovim
 setup_neovim() {
     log_info "Setting up Neovim configuration..."
 
@@ -643,36 +612,14 @@ setup_neovim() {
         return 0
     fi
 
-    # Install Packer if not present
-    local packer_path="${HOME}/.local/share/nvim/site/pack/packer/start/packer.nvim"
-    if [[ ! -d "${packer_path}" ]]; then
-        log_info "Installing Packer..."
-        git clone --depth 1 https://github.com/wbthomason/packer.nvim "${packer_path}"
-        log_success "Packer installed"
-    fi
-
-    # Install plugins with Packer
+    # lazy.nvim bootstraps itself, then installs the versions of lazy-lock.json.
+    # The LSP servers come from the Brewfile.
     log_info "Installing Neovim plugins (this may take a minute)..."
-    nvim --headless -c 'autocmd User PackerComplete quitall' -c 'PackerSync' 2>&1 | grep -v "^$" || true
-    log_success "Neovim plugins installed"
-
-    # Install LSP servers with Mason
-    log_info "Installing LSP servers with Mason..."
-    local lsp_servers=(
-        "ansible-language-server"
-        "bash-language-server"
-        "dockerfile-language-server"
-        "pyright"
-        "terraform-ls"
-        "tflint"
-        "yaml-language-server"
-    )
-
-    local install_cmd
-    install_cmd="MasonInstall $(printf '%s ' "${lsp_servers[@]}")"
-    nvim --headless -c "${install_cmd}" -c "qall" 2>&1 | grep -v "^$" || true
-    log_success "LSP servers installed via Mason"
-    log_info "Run ':Mason' in Neovim to verify installations"
+    if nvim --headless "+Lazy! restore" +qa; then
+        log_success "Neovim plugins installed"
+    else
+        log_warning "Neovim plugin install failed, run ':Lazy restore' in Neovim"
+    fi
 }
 
 # Register the custom krew indexes the Brewfile depends on
@@ -698,7 +645,7 @@ setup_krew_indexes() {
 
         # kubectl-krew, not `kubectl krew`: kubectl itself comes from the
         # Brewfile and is not installed yet at this point.
-        if kubectl-krew index list 2> /dev/null | awk 'NR > 1 {print $1}' | grep -qx "${name}"; then
+        if grep -qx "${name}" <<< "$(kubectl-krew index list 2> /dev/null | awk 'NR > 1 {print $1}')"; then
             log_success "krew index ${name} already registered"
             continue
         fi
@@ -793,7 +740,7 @@ setup_kubeswitch() {
 
     if [[ ! -d "${HOME}/.kube" ]]; then
         if [[ -d "${REPO_DIR}/config/.kube" ]]; then
-            cp -r "${REPO_DIR}/config/.kube" "${HOME}/.kube"
+            cp -R "${REPO_DIR}/config/.kube" "${HOME}/.kube"
             log_success "Copied .kube directory"
         else
             log_warning ".kube directory not found in ${REPO_DIR}/config, skipping"
@@ -814,6 +761,10 @@ setup_directories() {
 
     mkdir -p "${HOME}/Documents/perso/git"
     mkdir -p "${HOME}/Documents/work/git"
+
+    # ControlPath of config/.ssh/config: ssh fails to share connections without it
+    mkdir -p "${HOME}/.ssh/private"
+    chmod 700 "${HOME}/.ssh" "${HOME}/.ssh/private"
 
     log_success "Directory structure created"
 }
@@ -838,7 +789,7 @@ main() {
     echo "  - Split your kubeconfig file using: kubectl konfig split"
     echo "  - Restart your terminal or run: source ~/.zshrc"
     echo "  - Configure your git identity in ~/.gitconfig_perso and ~/.gitconfig_work"
-    echo "  - Open Neovim and verify LSP servers with :Mason"
+    echo "  - Open Neovim and check the plugins with :Lazy"
 }
 
 main "$@"
