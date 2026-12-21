@@ -48,21 +48,21 @@ macOS dotfiles repo organized into four purpose-driven directories:
 - `config/`: dotfiles deployed to `$HOME` (zsh, git, nvim, ssh, kube, tmux, vim, wezterm). Mirrors the target `$HOME` path structure. `config/.local/bin/` holds user commands deployed onto `$PATH` (`tg-run`), as opposed to `scripts/`, which are repo-maintenance scripts run from the clone.
 - `packages/` holds the package lists: `Brewfile`, `krew-indexes.txt`, `skillfish.json`. **krew plugins live inside the `Brewfile`** as `krew "..."` entries (no separate `krew.txt`). Custom krew *indexes* do need their own file: `brew bundle` only shells out to `kubectl krew install <name>`, it never adds an index, so any `krew "<index>/<plugin>"` entry (`netshoot/`, `pixibixi/`) would fail on a fresh machine. `krew-indexes.txt` lists them as `<name> <git url>` and the `krew-indexes` step in `init_mac.sh` registers them **before** `brew-packages` runs. Refresh it with `make update-krew-indexes`.
 - `apps/` holds the non-dotfile app configs:
-  - `claude/`: `CLAUDE.md` + `settings.json` (versioned source for `~/.claude/`), `hooks/` (`session-allow.sh`, `wiki-sync.sh`, `wordlist-guard.sh`, `cold-resume-guard.sh`, `pane-state.sh`), `config/` (per-hook JSON config, symlinked flat into `~/.claude/`)
+  - `claude/`: `CLAUDE.md` + `settings.json` (versioned source for `~/.claude/`), `hooks/` (see the table below), `config/` (per-hook JSON config, symlinked flat into `~/.claude/`)
   - `mpv/`, `vscode/`
-- `scripts/`: `init_mac.sh` (main setup), `check-drift.sh`, `brew-usage-audit.sh`, `update-claude-skills.sh`
+- `scripts/`: `init_mac.sh` (main setup), `dotfiles.sh` (list of deployed files), `check-drift.sh`, `brew-usage-audit.sh`, `update-claude-skills.sh`
 
 Repo-level tooling files stay at root: `Makefile`, `.pre-commit-config.yaml`, `.yamllint.yaml`, `.prettierignore`. Note: `.markdownlint.json` lives in `config/` (deployed to `$HOME`) and is referenced via `--config config/.markdownlint.json` in the prek hook.
 
 ## Deployment model
 
-`config/` files are deployed to `$HOME` either as **symlinks** or **copies**. `scripts/check-drift.sh` classifies each managed path:
+`config/` files are deployed to `$HOME` either as **symlinks** or **copies**. `scripts/dotfiles.sh` is the single list, sourced by `init_mac.sh` and `check-drift.sh`: add a new file there, in one place. The Neovim directory is linked as a whole by the `neovim` step. `scripts/check-drift.sh` classifies each managed path:
 
 - `symlink`: should point back to the repo; drift = wrong/missing link
 - `copy`: must match the repo by md5; drift = re-run `init_mac.sh` or `cp` the file
 - `machine`: machine-specific, diffs are expected and informational only
 
-Symlinked files are live after an edit. The `copy_files` list in `init_mac.sh` needs `init_mac.sh --only dotfiles` (or a `cp`) to resync the deployed copy.
+Symlinked files are live after an edit. `COPY_FILES` and `MACHINE_FILES` need `init_mac.sh --only dotfiles` (or a `cp`) to resync the deployed copy.
 
 `check-drift.sh` also covers `~/.claude`: `CLAUDE.md`, `settings.json`, every `apps/claude/hooks/*.sh`, every `apps/claude/config/*.json` and every skill of the `claude-skills` clone. All three are enumerated from the same globs `setup_claude()` deploys, so adding one needs no edit here. Extra verdicts apply there:
 
@@ -79,7 +79,7 @@ It also checks the krew indexes from `packages/krew-indexes.txt` against `kubect
 It checks the Claude Code plugins against `apps/claude/settings.json`, the safety net for the `claude-plugins` step:
 
 - `NOT ADDED` / `NOT INSTALLED` is an **error**: a marketplace of `extraKnownMarketplaces` or an `enabledPlugins` entry missing locally. Fix with `scripts/init_mac.sh --only claude-plugins`.
-- `ORPHAN`: a marketplace added locally but not declared (`claude-plugins-official` is built in and skipped), or an **enabled** plugin absent from `enabledPlugins`. `equativ-plugins` is expected here: its private URL stays out of this public repo.
+- `ORPHAN`: a marketplace added locally but not declared (`claude-plugins-official` is built in and skipped), or an **enabled** plugin absent from `enabledPlugins` (`@builtin` ones are skipped). `equativ-plugins` is expected here: its private URL stays out of this public repo.
 
 ## init_mac.sh
 
@@ -100,6 +100,13 @@ Every hook exits 0 on a missing or malformed config and falls back to its built-
 |------|-------|------|
 | `session-allow.sh` | PermissionRequest | Per-session prefix allowlist behind an osascript dialog (Session / Once / Deny / Claude), TTL 12h |
 | `wiki-sync.sh` | SessionEnd | Runs `/openwiki:wiki update` detached, commits and pushes `openwiki/` on the default branch only |
+| `bash-shape-guard.sh` | PreToolUse `Bash` | Denies the command shapes banned in `CLAUDE.md`: inline shell function, CLI held in a variable, foreground poll loop |
+| `rtk-guard.sh` | PreToolUse `Bash` | Wraps `rtk hook claude`, strips its `allow` in auto mode |
+| `cli-skill-nudge.sh` | PreToolUse `Bash` (`gcx`, `jira`, `confluence`) | Names the skill to load before driving that CLI |
+| `local-source-redirect.sh` | PreToolUse `WebFetch` | Denies fetching GitHub/GitLab code over the web, points to the local clone |
+| `skill-nudge.sh` | UserPromptSubmit | Names the skill matching a pasted URL |
+| `ticket-rename.sh` | UserPromptSubmit | Renames the session to the first Jira key typed, once |
+| `repo-dir-guard.sh` | UserPromptSubmit | Blocks once when the prompt cites a GitLab repo other than the current one |
 | `wordlist-guard.sh` | PostToolUse `Write\|Edit` | Flags banned characters and words that just landed in a file, via `additionalContext` |
 | `home-dir-nudge.sh` | SessionStart `startup` | When a session starts from `$HOME` (no project CLAUDE.md), shows a message pointing to the ops workspace read from `~/.config/claude/ops-dir` (first line, versioned in the private repo that owns it); silent elsewhere |
 | `cold-resume-guard.sh` | UserPromptSubmit | Blocks once the first prompt to a session idle over 1h with over 150k tokens of context (expired cache), showing the re-write cost; re-sending passes. Thresholds: `COLD_RESUME_IDLE_SECONDS`, `COLD_RESUME_CTX_TOKENS` |
@@ -153,13 +160,13 @@ Rule of thumb: `~/.claude/skills/<name>` being a **symlink** means the `claude-s
 
 Hooks enforced on every commit:
 
-- **gitleaks**: secret scanning (hardcoded credentials, tokens, keys)
+- **gitleaks**: secret scanning of the staged diff (hardcoded credentials, tokens, keys). `always_run`, so `apps/claude/CLAUDE.md` is covered too
 - **shellcheck**: shell script linting, severity `warning`. Excludes zsh files matching `(^|/)\.zsh`.
-- **shfmt**: shell formatting, 4-space indent, `-ci -bn -sr`.
-- **markdownlint**: `--fix`, config `config/.markdownlint.json`, pinned to `markdownlint-cli` v0.43.0. Requires H1 as first line, single H1 per file, and language on all fenced code blocks (use `text` for file trees). Note: the pinned version predates the `MD060` table-column-style rule, so misaligned table pipes are not currently flagged even though `config/.markdownlint.json` sets `MD055` (pipe style).
+- **shfmt**: shell formatting, 4-space indent, `-ci -bn -sr`. Same zsh exclusion as shellcheck.
+- **markdownlint**: `--fix`, config `config/.markdownlint.json`. Requires H1 as first line, single H1 per file, and language on all fenced code blocks (use `text` for file trees). `MD060` (table column alignment) is off: compact tables are fine.
 - **yamllint**: config in `.yamllint.yaml`
-- **prettier**: JSON formatting, 4-space indent. Excludes `apps/claude/settings.json` and `packages/skillfish.json` (both machine-generated).
+- **prettier**: JSON formatting, 4-space indent. Excludes `apps/claude/settings.json`, `packages/skillfish.json` and `lazy-lock.json` (all machine-generated).
 - **conventional-pre-commit**: enforces Conventional Commits on commit messages (`feat:`, `fix:`, `chore:`, `docs:`, `perf:`, `refactor:`)
 - **pre-commit-hooks** (upstream standard set): `trailing-whitespace`, `end-of-file-fixer`, `check-yaml`, `check-json`, `check-added-large-files`, `check-merge-conflict`, `check-case-conflict`, `check-executables-have-shebangs`, `check-shebang-scripts-are-executable`, `detect-private-key`, `mixed-line-ending`
 
-`apps/claude/CLAUDE.md` is globally excluded from all hooks (`exclude:` at top of config).
+`apps/claude/CLAUDE.md` is globally excluded from every hook but gitleaks (`exclude:` at top of config). Renovate bumps the hook versions in one PR.

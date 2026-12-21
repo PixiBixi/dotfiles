@@ -89,7 +89,7 @@ Output the raw commit message and nothing else.' \
 # Fall back rather than lose the update. A generation that failed, timed out or
 # returned prose must not leave the wiki uncommitted, and cog check rejects a
 # malformed subject outright in the repos that run it.
-if ! head -1 "$MSG" | grep -qE '^docs\(wiki\): .{10,}'; then
+if ! grep -qE '^docs\(wiki\): .{10,}' <<< "$(head -1 "$MSG")"; then
     printf 'docs(wiki): sync from the session that just ended\n\nWritten by the SessionEnd hook, scoped to openwiki/.\n' > "$MSG"
 fi
 

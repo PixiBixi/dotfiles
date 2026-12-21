@@ -21,7 +21,6 @@ alias mtr="sudo trip"
 alias os='openstack'
 alias pullrecursive="find . -type d -name .git -exec sh -c \"cd \"{}\"/../ && pwd && git pull\" \;"
 alias s='ssh'
-alias sed="gsed"
 alias tf="terraform"
 alias tg="terragrunt"
 alias vim="nvim"
@@ -42,5 +41,3 @@ alias argent='open "/Users/jeremy/Library/Mobile Documents/com~apple~CloudDocs/D
 # Perso
 alias wiki="cd /Users/jeremy/Documents/perso/git/pixibixi.github.io/docs"
 alias perso=/Users/jeremy/Documents/perso
-
-alias date="gdate"

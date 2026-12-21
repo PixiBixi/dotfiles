@@ -14,12 +14,12 @@ extract () {
 			(*.tbz2) tar xvjf "$1" ;;
 			(*.tgz) tar xvzf "$1" ;;
 			(*.zip) unzip "$1" ;;
-			(*.Z) uncompress ;;
+			(*.Z) uncompress "$1" ;;
 			(*) echo "don't know how to extract '$1'..." ;;
 		esac
 	else
-		echo "Error: '$1' is not a valid file!"
-		exit 0
+		echo "Error: '$1' is not a valid file!" >&2
+		return 1
 	fi
 }
 
@@ -95,6 +95,4 @@ mergebranch() {
 }
 
 source <(switcher init zsh)
-source <(alias s=switch)
-source <(compdef _switcher switch)
 eval "$(gopen --completion=zsh)"

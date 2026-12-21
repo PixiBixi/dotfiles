@@ -4,6 +4,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
+# shellcheck source=scripts/dotfiles.sh
+source "${SCRIPT_DIR}/dotfiles.sh"
+
 # Colors
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -66,11 +69,11 @@ check_file() {
                 dst_md5=$(md5 -q "${deployed}")
                 if [[ "${src_md5}" == "${dst_md5}" ]]; then
                     printf "  ${YELLOW}⚠ NOT LINKED${NC}  %s  [copy, in sync: run init_mac.sh]\n" "${label}"
+                    ((warn++)) || true
                 else
                     printf "  ${RED}✗ NOT LINKED${NC}  %s  [copy, DRIFT: run init_mac.sh]\n" "${label}"
                     ((err++)) || true
                 fi
-                ((warn++)) || true
             fi
             ;;
         copy)
@@ -145,31 +148,16 @@ printf "${BOLD}Dotfiles drift check${NC}  ${DIM}repo: ${REPO_DIR}${NC}\n"
 echo
 printf "${BOLD}config/ → \$HOME${NC}\n"
 
-check_file "config/.zshrc" "${HOME}/.zshrc" symlink
-check_file "config/.bashrc" "${HOME}/.bashrc" symlink
-check_file "config/.config/shell/env.sh" "${HOME}/.config/shell/env.sh" symlink
-check_file "config/.zsh_alias" "${HOME}/.zsh_alias" symlink
-check_file "config/.zsh_functions" "${HOME}/.zsh_functions" symlink
-check_file "config/.zsh_mac" "${HOME}/.zsh_mac" symlink
-check_file "config/.zsh_linux" "${HOME}/.zsh_linux" machine
-check_file "config/.wezterm.lua" "${HOME}/.wezterm.lua" symlink
-check_file "config/.markdownlint.json" "${HOME}/.markdownlint.json" symlink
-check_file "config/.gitconfig" "${HOME}/.gitconfig" symlink
-check_file "config/.gitconfig_perso" "${HOME}/.gitconfig_perso" symlink
-check_file "config/.tmux.conf" "${HOME}/.tmux.conf" symlink
-check_file "config/.gitconfig_work" "${HOME}/.gitconfig_work" machine
-check_file "config/.ssh/config" "${HOME}/.ssh/config" machine
-check_file "config/.kube/switch-config.yaml" "${HOME}/.kube/switch-config.yaml" machine
-check_file "config/.config/git/allowed_signers" "${HOME}/.config/git/allowed_signers" symlink
-check_file "config/.config/git/ignore" "${HOME}/.config/git/ignore" symlink
-check_file "config/.config/mpv/mpv.conf" "${HOME}/.config/mpv/mpv.conf" symlink
-check_file "config/.local/bin/tg-run" "${HOME}/.local/bin/tg-run" symlink
-check_file "config/.local/bin/wezterm-pane-picker" "${HOME}/.local/bin/wezterm-pane-picker" symlink
-check_file "config/.local/bin/wezterm-claude-picker" "${HOME}/.local/bin/wezterm-claude-picker" symlink
-check_file "config/.local/bin/wezterm-restore" "${HOME}/.local/bin/wezterm-restore" symlink
-check_file "config/.local/bin/close-done-tabs" "${HOME}/.local/bin/close-done-tabs" symlink
-check_file "config/.local/bin/pullparallel" "${HOME}/.local/bin/pullparallel" symlink
-check_file "config/.local/bin/slack-restart.sh" "${HOME}/.local/bin/slack-restart.sh" copy
+for src_rel in "${SYMLINK_FILES[@]}"; do
+    check_file "${src_rel}" "${HOME}/${src_rel#config/}" symlink
+done
+for src_rel in "${COPY_FILES[@]}"; do
+    check_file "${src_rel}" "${HOME}/${src_rel#config/}" copy
+done
+for src_rel in "${MACHINE_FILES[@]}" "${CHECK_ONLY_FILES[@]}"; do
+    check_file "${src_rel}" "${HOME}/${src_rel#config/}" machine
+done
+check_dir "${REPO_DIR}/config/.config/nvim" "config/.config/nvim" "${HOME}/.config/nvim"
 
 # Agents are rendered from a __HOME__ template, so they never match the repo by md5.
 for agent in "${REPO_DIR}/config/Library/LaunchAgents/"*.plist; do
@@ -333,6 +321,8 @@ else
     # Only an enabled orphan matters: a disabled one is inert and stays local on purpose
     while IFS=$'\t' read -r id enabled; do
         [[ -n "${id}" && "${enabled}" == "true" ]] || continue
+        # @builtin ships with Claude Code itself, nothing to declare
+        [[ "${id}" == *@builtin ]] && continue
         grep -qxF "${id}" <<< "${declared_plugins}" && continue
         printf "  ${YELLOW}⚠ ORPHAN    ${NC}  %-45s  [enabled, absent from enabledPlugins]\n" \
             "plugin ${id}"

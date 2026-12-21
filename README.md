@@ -52,10 +52,10 @@ nvim ~/.gitconfig_work   # professionnel
 Inclusion conditionnelle dans le `.gitconfig` principal :
 
 ```ini
-[includeIf "gitdir:~/Documents/perso/"]
+[includeIf "gitdir:~/Documents/perso/git/"]
     path = ~/.gitconfig_perso
 
-[includeIf "gitdir:~/Documents/work/"]
+[includeIf "gitdir:~/Documents/work/git/"]
     path = ~/.gitconfig_work
 ```
 
@@ -137,6 +137,7 @@ dotfiles/
 │   └── vscode/                   # settings.json, extensions.txt
 ├── scripts/
 │   ├── init_mac.sh               # Installation principale
+│   ├── dotfiles.sh               # Liste des fichiers déployés, lue par les deux scripts
 │   ├── check-drift.sh            # Diff entre le repo et $HOME
 │   └── brew-usage-audit.sh       # Packages Homebrew inutilisés
 └── Makefile
@@ -423,10 +424,10 @@ Son index custom n'est pas enregistré : `make drift` le signale et affiche la c
 <details>
 <summary><b>SSH ControlMaster</b></summary>
 
-La réutilisation de connexions est configurée, le dossier de sockets doit exister :
+La réutilisation de connexions est configurée, le dossier de sockets `~/.ssh/private` doit exister. L'étape `directories` le crée :
 
 ```bash
-mkdir -p ~/.ssh/private
+./scripts/init_mac.sh --only directories
 ```
 
 </details>
