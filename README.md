@@ -155,7 +155,7 @@ Déployées sur le `$PATH` depuis [`config/.local/bin/`](config/.local/bin/).
 |---|---|
 | [`tg-run`](#tg-run) | Runner Terragrunt à sortie lisible |
 | [`helm-charts-update`](#helm-charts-update) | Passe les charts Helm locaux à la dernière version |
-| [`close-done-tabs`](#close-done-tabs) | Ferme les onglets Chrome des MR, jobs CI et tickets Jira terminés |
+| [`close-done-tabs`](#close-done-tabs) | Ferme les onglets Chrome et Ardia des MR, jobs CI et tickets Jira terminés |
 | [`pullparallel`](#pullparallel) | Pull fast-forward de tous les repos d'un dossier, une ligne de statut par repo |
 | [`wezterm-claude-picker`](#wezterm) | Sélecteur fzf des sessions Claude de toutes les fenêtres (`Cmd+P`) |
 | [`wezterm-pane-picker`](#wezterm) | Sélecteur fzf des panes WezTerm (sans raccourci) |
@@ -190,7 +190,7 @@ Remplace chaque chart de `~/Documents/work/src/helm` par la dernière version pu
 
 ### `close-done-tabs`
 
-Lit les onglets Chrome (déchargés compris) et ferme ceux dont l'objet est terminé. États lus via `glab api` et `jira issue view --raw`, 5 appels en parallèle. Au premier lancement, macOS demande d'autoriser le terminal à piloter Chrome.
+Lit les onglets de Chrome et d'Ardia (déchargés compris, seuls ceux qui tournent sont pris) et ferme ceux dont l'objet est terminé. États lus via `glab api` et `jira issue view --raw`, 5 appels en parallèle. Au premier lancement, macOS demande d'autoriser le terminal à piloter Chrome. Ardia est piloté par `ardia call windows` et `ardia apply`. Chaque ligne se termine par le navigateur qui l'a ouverte (`[chrome]`, `[ardia]` ou `[chrome, ardia]`).
 
 | Onglet reconnu | Fermé si | Exemple |
 |---|---|---|
