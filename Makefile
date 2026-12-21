@@ -50,8 +50,8 @@ update-gems: ## Dump installed gems → packages/gems.txt (skips stdlib default:
 update-skills: ## Fetch latest SKILL.md from upstream sources in the claude-skills clone (one commit per updated skill)
 	@$(MAKE) -C $(SKILLS_REPO) update-skills
 
-update-claude-skills: ## Update skillfish-managed skills → re-bundle packages/skillfish.json
-	@npx -y skillfish@latest update --yes
+update-claude-skills: ## Reinstall each skillfish-managed skill from upstream → re-bundle packages/skillfish.json
+	@$(ROOT_DIR)scripts/update-claude-skills.sh
 	@npx -y skillfish@latest bundle --global
 	@cp "$(HOME)/skillfish.json" "$(PKGS_DIR)skillfish.json"
 	@# skillfish bundle emits no trailing newline: normalize it so the file stops showing up as dirty
