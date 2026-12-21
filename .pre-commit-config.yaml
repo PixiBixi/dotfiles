@@ -8,7 +8,7 @@ exclude: '^apps/claude/CLAUDE\.md$'
 repos:
   # Generic pre-commit hooks
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v5.0.0
+    rev: v6.0.0
     hooks:
       - id: trailing-whitespace
         args: [--markdown-linebreak-ext=md]
@@ -28,13 +28,15 @@ repos:
 
   # Secret scanning
   - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.30.0
+    rev: v8.30.1
     hooks:
       - id: gitleaks
+        # The global exclude would skip a commit touching only CLAUDE.md, which is public.
+        always_run: true
 
   # Shell script validation and formatting
   - repo: https://github.com/shellcheck-py/shellcheck-py
-    rev: v0.10.0.1
+    rev: v0.12.0.1
     hooks:
       - id: shellcheck
         args: [--severity=warning]
@@ -42,37 +44,39 @@ repos:
         exclude: '(^|/)\.zsh'
 
   - repo: https://github.com/scop/pre-commit-shfmt
-    rev: v3.10.0-1
+    rev: v3.15.0-1
     hooks:
       - id: shfmt
         args: [-i, "4", -ci, -bn, -sr, -w]
+        # shfmt now matches zsh files and rewrites their zsh-only syntax
+        exclude: '(^|/)\.zsh'
 
   # YAML linting
   - repo: https://github.com/adrienverge/yamllint
-    rev: v1.35.1
+    rev: v1.38.0
     hooks:
       - id: yamllint
         args: [-c=.yamllint.yaml]
 
   # JSON formatting
-  - repo: https://github.com/pre-commit/mirrors-prettier
-    rev: v4.0.0-alpha.8
+  - repo: https://github.com/rbubley/mirrors-prettier
+    rev: v3.10.3
     hooks:
       - id: prettier
         types_or: [json]
         args: [--tab-width=4]
-        exclude: '^(apps/claude/settings\.json|packages/skillfish\.json)$'
+        exclude: '^(apps/claude/settings\.json|packages/skillfish\.json|config/\.config/nvim/lazy-lock\.json)$'
 
   # Markdown linting (uses existing .markdownlint.json config)
   - repo: https://github.com/igorshubovych/markdownlint-cli
-    rev: v0.43.0
+    rev: v0.50.1
     hooks:
       - id: markdownlint
         args: [--fix, --config, config/.markdownlint.json]
 
   # Git commit message validation
   - repo: https://github.com/compilerla/conventional-pre-commit
-    rev: v3.6.0
+    rev: v4.5.0
     hooks:
       - id: conventional-pre-commit
         stages: [commit-msg]

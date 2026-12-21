@@ -6,5 +6,6 @@
     "MD055": {
         "style": "leading_and_trailing"
     },
-    "MD046": "consistent"
+    "MD046": "consistent",
+    "MD060": false
 }

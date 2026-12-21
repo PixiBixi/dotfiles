@@ -6,6 +6,9 @@
     "assignees": ["PixiBixi"],
     "semanticCommits": "enabled",
     "pinDigests": true,
+    "pre-commit": {
+        "enabled": true
+    },
     "packageRules": [
         {
             "description": "Cooldown before automerge picks up a release: a hijacked package is usually spotted and yanked within days. digest is in here because a digest-only update means an upstream tag moved onto another commit. vulnerabilityAlerts overrides this, so CVE fixes still land at once",
@@ -28,6 +31,13 @@
             "matchManagers": ["github-actions"],
             "groupName": "github-actions",
             "semanticCommitType": "chore"
+        },
+        {
+            "description": "prek hooks run on dev machines and in CI only -> one chore PR. Tags, not digests: `prek update` writes tags",
+            "matchManagers": ["pre-commit"],
+            "groupName": "prek hooks",
+            "semanticCommitType": "chore",
+            "pinDigests": false
         },
         {
             "description": "prek is bumped by the prek-action custom manager below, which also updates the pinned sha256; the built-in one only bumps prek-version and broke the checksum",
