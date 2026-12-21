@@ -55,8 +55,6 @@ STEPS=(
     "gcloud:setup_gcloud_auth"
     "kubeswitch:setup_kubeswitch"
     "directories:setup_directories"
-    "npm:install_npm_packages"
-    "gems:install_gem_packages"
     "neovim:setup_neovim"
     "claude-code:install_claude_code"
     "claude:setup_claude"
@@ -95,8 +93,8 @@ list_steps() {
 }
 
 validate_step_names() {
-    local -a provided=("$@")
-    for name in "${provided[@]}"; do
+    local name entry
+    for name in "$@"; do
         local found=0
         for entry in "${STEPS[@]}"; do
             [[ "${entry%%:*}" == "${name}" ]] && found=1 && break
@@ -161,7 +159,8 @@ should_run() {
         return 1
     fi
 
-    for s in "${SKIP_STEPS[@]}"; do
+    # bash 3.2 (stock macOS) treats an empty array as unbound under set -u
+    for s in "${SKIP_STEPS[@]+"${SKIP_STEPS[@]}"}"; do
         [[ "${s}" == "${step}" ]] && return 1
     done
 
@@ -230,17 +229,30 @@ install_xcode_tools() {
     exit 0
 }
 
+# Put an installed Homebrew on PATH: on a fresh Mac no shell profile does it yet
+load_homebrew() {
+    local prefix
+    for prefix in /opt/homebrew /usr/local; do
+        if [[ -x "${prefix}/bin/brew" ]]; then
+            eval "$("${prefix}/bin/brew" shellenv)"
+            return 0
+        fi
+    done
+    return 1
+}
+
 # Install Homebrew
 install_homebrew() {
     log_info "Checking Homebrew installation..."
 
-    if command -v brew &> /dev/null; then
+    if command -v brew &> /dev/null || load_homebrew; then
         log_success "Homebrew already installed"
         return 0
     fi
 
     log_info "Installing Homebrew..."
     /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    load_homebrew
 
     log_success "Homebrew installed"
 }
@@ -267,8 +279,6 @@ install_zsh_plugins() {
     local custom_dir="${ZSH_CUSTOM:-${HOME}/.oh-my-zsh/custom}"
     local plugins=(
         "zsh-defer|https://github.com/romkatv/zsh-defer"
-        "zsh-autosuggestions|https://github.com/zsh-users/zsh-autosuggestions"
-        "zsh-syntax-highlighting|https://github.com/zsh-users/zsh-syntax-highlighting"
     )
 
     for plugin_info in "${plugins[@]}"; do
@@ -808,54 +818,6 @@ setup_directories() {
     log_success "Directory structure created"
 }
 
-# Install NPM packages
-install_npm_packages() {
-    log_info "Installing NPM packages..."
-
-    if ! command -v npm &> /dev/null; then
-        log_warning "npm not found, skipping NPM packages"
-        return 0
-    fi
-
-    if [[ ! -f "${REPO_DIR}/packages/npm.txt" ]]; then
-        log_warning "packages/npm.txt not found, skipping"
-        return 0
-    fi
-
-    while IFS= read -r pkg; do
-        [[ -z "${pkg}" ]] && continue
-        [[ "${pkg}" =~ ^# ]] && continue
-        log_info "Installing npm package: ${pkg}"
-        npm install --global "${pkg}" || log_warning "Failed to install npm package ${pkg}"
-    done < "${REPO_DIR}/packages/npm.txt"
-
-    log_success "NPM packages installed"
-}
-
-# Install Gem packages
-install_gem_packages() {
-    log_info "Installing Gem packages..."
-
-    if ! command -v gem &> /dev/null; then
-        log_warning "gem not found, skipping Gem packages"
-        return 0
-    fi
-
-    if [[ ! -f "${REPO_DIR}/packages/gems.txt" ]]; then
-        log_warning "packages/gems.txt not found, skipping"
-        return 0
-    fi
-
-    while IFS= read -r gem_name; do
-        [[ -z "${gem_name}" ]] && continue
-        [[ "${gem_name}" =~ ^# ]] && continue
-        log_info "Installing gem: ${gem_name}"
-        gem install "${gem_name}" || log_warning "Failed to install ${gem_name}"
-    done < "${REPO_DIR}/packages/gems.txt"
-
-    log_success "Gem packages processed"
-}
-
 # Main execution
 main() {
     parse_args "$@"
@@ -864,28 +826,10 @@ main() {
     echo
 
     check_prerequisites
-    run_step "xcode" install_xcode_tools
-    run_step "homebrew" install_homebrew
-    run_step "oh-my-zsh" install_oh_my_zsh
-    run_step "zsh-plugins" install_zsh_plugins
-    run_step "dotfiles" setup_dotfiles
-    run_step "krew-indexes" setup_krew_indexes
-    run_step "brew-packages" install_brew_packages
-    run_step "krew-completions" setup_krew_completions
-    run_step "fzf" setup_fzf
-    run_step "git-template" setup_git_template
-    run_step "gcloud" setup_gcloud_auth
-    run_step "kubeswitch" setup_kubeswitch
-    run_step "directories" setup_directories
-    run_step "npm" install_npm_packages
-    run_step "gems" install_gem_packages
-    run_step "neovim" setup_neovim
-    run_step "claude-code" install_claude_code
-    run_step "claude" setup_claude
-    run_step "claude-skills" install_claude_skills
-    run_step "claude-plugins" install_claude_plugins
-    run_step "rtk" setup_rtk
-    run_step "launchagents" setup_launchagents
+    local entry
+    for entry in "${STEPS[@]}"; do
+        run_step "${entry%%:*}" "${entry#*:}"
+    done
 
     echo
     log_success "macOS initialization complete!"

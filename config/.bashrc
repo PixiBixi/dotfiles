@@ -5,5 +5,3 @@
 [ -f ~/.config/shell/env.sh ] && . ~/.config/shell/env.sh
 # shellcheck source=/dev/null
 [ -f ~/.fzf.bash ] && . ~/.fzf.bash
-
-alias claude-mem='/Users/jeremy/.bun/bin/bun "/Users/jeremy/.claude/plugins/marketplaces/thedotmack/plugin/scripts/worker-service.cjs"'

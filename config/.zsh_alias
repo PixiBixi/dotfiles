@@ -44,4 +44,3 @@ alias wiki="cd /Users/jeremy/Documents/perso/git/pixibixi.github.io/docs"
 alias perso=/Users/jeremy/Documents/perso
 
 alias date="gdate"
-CLOUDSDK_CORE_PROJECT="infra-tooling-prod"

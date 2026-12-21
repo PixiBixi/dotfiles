@@ -37,7 +37,7 @@ cd ~/dotfiles
 - Une connexion internet
 - Les droits administrateur (Xcode Command Line Tools)
 
-Le script installe le reste : Xcode CLT, Homebrew, oh-my-zsh et ses plugins, puis tout ce que liste `packages/` (formulas, casks, plugins krew, npm, gems).
+Le script installe le reste : Xcode CLT, Homebrew, oh-my-zsh et ses plugins, puis tout ce que liste `packages/` (formulas, casks, plugins krew, paquets npm).
 
 ### Post-installation
 
@@ -98,13 +98,13 @@ prek install -t pre-commit -t commit-msg
 
 | Domaine | Outils |
 |---|---|
-| **Shell** | zsh + oh-my-zsh, `zsh-autosuggestions`, `zsh-syntax-highlighting`. Environnement (`PATH`, exports) dans `~/.config/shell/env.sh`, partagé avec bash, le shell de l'outil Bash de Claude Code |
+| **Shell** | zsh + oh-my-zsh, `zsh-defer`. Environnement (`PATH`, exports) dans `~/.config/shell/env.sh`, partagé avec bash, le shell de l'outil Bash de Claude Code |
 | **Terminal** | [WezTerm](#wezterm) nightly, config [Ghostty](config/.config/ghostty/config) portée |
 | **CLI** | `rg`, `fd`, `bat`, `lsd`, `fzf`, `jq`, `yq`, `neovim` |
 | **Kubernetes** | `kubectl` + krew, `kubectx`/`kubens`, `kubeswitch`, plugins krew dans le `Brewfile` |
 | **IaC** | Terraform, Terragrunt, [`tg-run`](#tg-run) |
 | **AI** | [Claude Code](#claude-code), skills, hooks, statusline, RTK |
-| **Dev** | Git, Node.js, Ruby système, paquets npm et gems |
+| **Dev** | Git, Node.js, paquets npm |
 
 La liste complète est dans [`packages/Brewfile`](packages/Brewfile).
 
@@ -128,15 +128,12 @@ dotfiles/
 │   ├── .local/bin/               # Commandes déployées sur le $PATH
 │   └── Library/LaunchAgents/     # Agents launchd, rendus depuis __HOME__
 ├── packages/
-│   ├── Brewfile                  # Formulas, casks, krew plugins, npm, gems
+│   ├── Brewfile                  # Formulas, casks, krew plugins, npm
 │   ├── krew-indexes.txt          # Index krew custom, ajoutés avant le Brewfile
-│   ├── npm.txt
-│   ├── gems.txt
 │   └── skillfish.json            # Manifeste des skills Claude externes
 ├── apps/
 │   ├── claude/                   # CLAUDE.md, settings.json, bin/, hooks/, config/
 │   ├── mpv/                      # Lanceur mpv.app et associations vidéo
-│   ├── raycast/Raycast.rayconfig
 │   └── vscode/                   # settings.json, extensions.txt
 ├── scripts/
 │   ├── init_mac.sh               # Installation principale
@@ -323,10 +320,9 @@ Le premier run demande l'autorisation d'automatiser Slack (Réglages, Confidenti
 
 | Target | Effet |
 |---|---|
-| `make update` | Tout : brew, krew indexes, npm, gems, skills, skills Claude, plugins Claude |
+| `make update` | Tout : brew, krew indexes, skills, skills Claude, plugins Claude |
 | `make update-brew` | Dump Homebrew vers `packages/Brewfile` |
 | `make update-krew-indexes` | Dump des index krew custom vers `packages/krew-indexes.txt` |
-| `make update-npm` / `update-gems` | Dump npm globaux / gems |
 | `make update-skills` | Derniers SKILL.md upstream dans le clone `claude-skills`, un commit par skill |
 | `make update-claude-skills` | Met à jour skillfish et re-bundle `packages/skillfish.json` |
 | `make update-claude-plugins` | Rafraîchit marketplaces et plugins (redémarrage requis) |

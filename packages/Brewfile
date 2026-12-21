@@ -1,50 +1,26 @@
-tap "0xmassi/webclaw", "https://github.com/0xMassi/homebrew-webclaw", trusted: true
-tap "alexhallam/tidy-viewer", trusted: true
-tap "ankitpokhrel/jira-cli", trusted: true
-tap "argoproj/tap", trusted: true
 tap "atlassian/acli", trusted: true
 tap "atomic-blend/gu", "https://gitlab.com/atomic-blend/gu-cli/homebrew-gu"
 tap "buo/cask-upgrade", trusted: true
-tap "clowdhaus/taps", trusted: true
-tap "cristipufu/tap", trusted: { casks: ["strata"] }
 tap "danielfoehrkn/switch", trusted: true
-tap "darksworm/tap", trusted: true
 tap "derailed/popeye", trusted: true
-tap "deviceinsight/packages", trusted: true
-tap "dhth/tap", trusted: true
 tap "fif7y/tap", trusted: { casks: ["dimble"] }
-tap "fluxcd/tap", trusted: true
 tap "future-architect/tap", trusted: true
-tap "gammons/tap", trusted: { casks: ["slk"] }
 tap "getsentry/xcodebuildmcp", trusted: true
 tap "git-chglog/git-chglog", trusted: true
 tap "hamed-elfayome/claude-usage"
-tap "hanshuaikang/nbping", "https://github.com/hanshuaikang/homebrew-nbping.git", trusted: true
 tap "hashicorp/tap", trusted: true
-tap "hidetatz/tap", trusted: true
-tap "iina/mpv-iina", trusted: true
 tap "janosmiko/tap"
-tap "leg100/tap", trusted: true
 tap "letsur-dev/claude-peak", "https://github.com/letsur-dev/claude-peak.git", trusted: true
-tap "minio/stable", trusted: true
 tap "mongodb/brew", trusted: true
-tap "muesli/tap", trusted: true
 tap "nats-io/nats-tools", trusted: true
-tap "nrlquaker/createzap", trusted: true
 tap "oven-sh/bun", trusted: true
 tap "pchuri/tap", trusted: true
 tap "pixibixi/tap", trusted: true
 tap "robinovitch61/tap", trusted: true
-tap "robusta-dev/krr", trusted: true
-tap "skyhook-io/tap", trusted: true
 tap "stablyai/orca"
-tap "superbrothers/zsh-kubectl-prompt", trusted: true
-tap "systemcraftsman/strimzi-kafka-cli", trusted: true
 tap "terraform-linters/tap", trusted: true
-tap "tw93/tap", trusted: true
 tap "valkyrie00/bbrew", trusted: true
 tap "warrensbox/tap", trusted: true
-tap "weaveworks/tap", trusted: true
 brew "shellcheck"
 brew "actionlint"
 brew "ca-certificates"
@@ -245,7 +221,6 @@ brew "yarn"
 brew "yq"
 brew "zbar"
 brew "zizmor"
-brew "zsh-syntax-highlighting"
 brew "atlassian/acli/acli"
 brew "atomic-blend/gu/gu"
 brew "danielfoehrkn/switch/switch"

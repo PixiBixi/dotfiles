@@ -34,10 +34,14 @@ marker="$STATE_DIR/$session"
 [[ -f "$marker" && "$(cat "$marker")" == "$ts" ]] && exit 0
 printf '%s' "$ts" > "$marker"
 
-# 1h cache write = 2x input price ($/MTok): Opus 5.5 $4, Sonnet $2, older Opus $5.
+# 1h cache write = 2x input price ($/MTok): claude-api skill, 2026-12. Haiku 5.5: rate above 100k.
 case "$model" in
-    claude-opus-5-5*) price=4 ;;
+    claude-fable-5-2*) price=8 ;;
+    claude-fable-*) price=10 ;;
+    claude-opus-5-[56]*) price=4 ;;
+    claude-sonnet-4*) price=3 ;;
     claude-sonnet-*) price=2 ;;
+    claude-haiku-5-5*) price=0.5 ;;
     claude-haiku-*) price=1 ;;
     *) price=5 ;;
 esac
