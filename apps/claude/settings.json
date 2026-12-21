@@ -119,7 +119,6 @@
     ],
     "defaultMode": "auto"
   },
-  "model": "opus",
   "fallbackModel": [
     "claude-sonnet-5"
   ],
