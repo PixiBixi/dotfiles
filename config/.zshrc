@@ -187,6 +187,5 @@ delta() {
     delta "$@"
 }
 
-alias claude-mem='bun "/Users/jeremy/.claude/plugins/marketplaces/thedotmack/plugin/scripts/worker-service.cjs"'
 # Tickler CLI completion: reminder ids with their title.
 (( $+commands[tickler] )) && zsh-defer -c 'source <(tickler completion zsh)'

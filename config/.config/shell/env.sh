@@ -22,9 +22,7 @@ PATH="${HOME}/.claude-code-templates/bin\
 :${HOMEBREW_PREFIX}/bin\
 :${HOMEBREW_PREFIX}/sbin\
 :${HOME}/.krew/bin\
-:${HOMEBREW_PREFIX}/opt/openssl@1.1/bin\
 :${HOME}/go/bin\
-:${HOMEBREW_PREFIX}/opt/postgresql@15/bin\
 :${HOMEBREW_PREFIX}/opt/gnu-getopt/bin\
 :${HOMEBREW_PREFIX}/share/google-cloud-sdk/bin\
 :${HOME}/.orbstack/bin\
