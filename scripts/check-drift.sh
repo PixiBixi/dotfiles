@@ -174,6 +174,21 @@ check_file "apps/claude/CLAUDE.md" "${HOME}/.claude/CLAUDE.md" symlink
 check_file "apps/claude/settings.json" "${HOME}/.claude/settings.json" symlink
 check_file "apps/claude/keybindings.json" "${HOME}/.claude/keybindings.json" symlink
 
+# autoMode is private: a git filter strips it from commits, see setup_automode_filter()
+automode_private="${HOME}/.config/claude/automode.json"
+if [[ "$(git -C "${REPO_DIR}" config filter.claude-automode.required)" != "true" ]]; then
+    printf "  ${RED}✗ NO FILTER ${NC}  %-45s  [run scripts/init_mac.sh --only claude]\n" "autoMode git filter"
+    ((err++)) || true
+elif [[ ! -r "${automode_private}" ]]; then
+    printf "  ${DIM}~ SKIP       ${NC}  %-45s  ${DIM}[no private rules]${NC}\n" "autoMode"
+elif [[ "$(jq -S .autoMode "${automode_private}")" == "$(jq -S .autoMode "${REPO_DIR}/apps/claude/settings.json")" ]]; then
+    printf "  ${GREEN}✓ OK        ${NC}  %-45s  ${CYAN}[git filter]${NC}\n" "autoMode"
+    ((ok++)) || true
+else
+    printf "  ${YELLOW}⚠ DRIFT     ${NC}  %-45s  [settings.json and %s differ]\n" "autoMode" "${automode_private}"
+    ((warn++)) || true
+fi
+
 for hook in "${REPO_DIR}/apps/claude/hooks/"*.sh; do
     [[ -f "${hook}" ]] || continue
     name="$(basename "${hook}")"

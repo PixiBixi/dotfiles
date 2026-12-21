@@ -1,0 +1,3 @@
+# autoMode describes a work environment: this filter keeps it out of the commits of this
+# public repo. Set up by setup_automode_filter() in scripts/init_mac.sh.
+apps/claude/settings.json filter=claude-automode

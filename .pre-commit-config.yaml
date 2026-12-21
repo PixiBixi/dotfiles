@@ -41,6 +41,17 @@ repos:
         always_run: true
         stages: [manual]
 
+  # Net under the claude-automode git filter: the block must never reach this public repo.
+  # Reads the index, the live file does contain it.
+  - repo: local
+    hooks:
+      - id: no-automode
+        name: No autoMode in the public Claude settings
+        entry: bash -c '! git show :apps/claude/settings.json | grep -q "\"autoMode\""'
+        language: system
+        pass_filenames: false
+        always_run: true
+
   # Shell script validation and formatting
   - repo: https://github.com/shellcheck-py/shellcheck-py
     rev: v0.12.0.1
