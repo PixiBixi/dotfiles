@@ -440,11 +440,41 @@ install_claude_code() {
     fi
 }
 
+# Keep the private autoMode block out of git: clean strips it from commits, smudge puts it
+# back on checkout. Inline commands: a script of this repo may not exist yet when git checks
+# settings.json out. required: a failing filter must block the commit, not leak the block.
+setup_automode_filter() {
+    local private="${HOME}/.config/claude/automode.json"
+    local settings="${REPO_DIR}/apps/claude/settings.json"
+    # shellcheck disable=SC2016
+    local smudge='f="$HOME/.config/claude/automode.json"; if [ -r "$f" ]; then jq --indent 2 --slurpfile p "$f" ". + (\$p[0] | {autoMode})"; else cat; fi'
+
+    git -C "${REPO_DIR}" config filter.claude-automode.clean "jq --indent 2 'del(.autoMode)'"
+    git -C "${REPO_DIR}" config filter.claude-automode.smudge "${smudge}"
+    git -C "${REPO_DIR}" config filter.claude-automode.required true
+    log_success "Git filter claude-automode configured"
+
+    if [[ ! -r "${private}" ]]; then
+        log_warning "${private} not found: no private autoMode rules on this machine"
+    elif ! jq -e 'has("autoMode")' "${settings}" > /dev/null; then
+        local merged
+        merged="$(sh -c "${smudge}" < "${settings}")"
+        printf '%s\n' "${merged}" > "${settings}"
+        # The size changed, so git reports the file as modified until its index entry is refreshed
+        if [[ -z "$(git -C "${REPO_DIR}" diff -- "${settings}")" ]]; then
+            git -C "${REPO_DIR}" add "${settings}"
+        fi
+        log_success "autoMode rules added to the live settings.json"
+    fi
+}
+
 # Setup Claude Code configuration
 setup_claude() {
     log_info "Setting up Claude Code configuration..."
 
     mkdir -p "${HOME}/.claude"
+
+    setup_automode_filter
 
     # Non-machine-specific: symlink
     ln -sf "${REPO_DIR}/apps/claude/CLAUDE.md" "${HOME}/.claude/CLAUDE.md"

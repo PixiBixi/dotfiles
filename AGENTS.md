@@ -56,6 +56,8 @@ Repo-level tooling files stay at root: `Makefile`, `.pre-commit-config.yaml`, `.
 
 ## Deployment model
 
+`autoMode` is never committed: it describes a work environment and this repo is public. The live `apps/claude/settings.json` contains it, a git filter (`.gitattributes`, `claude-automode`) strips it from commits and adds it back on checkout from `~/.config/claude/automode.json`, versioned in a private repo. `init_mac.sh --only claude` configures the filter, the `no-automode` hook blocks a leak. After editing `autoMode`, copy it to that private file: the next checkout restores the private version. `make drift` reports a difference.
+
 `config/` files are deployed to `$HOME` either as **symlinks** or **copies**. `scripts/dotfiles.sh` is the single list, sourced by `init_mac.sh` and `check-drift.sh`: add a new file there, in one place. The Neovim directory is linked as a whole by the `neovim` step. `scripts/check-drift.sh` classifies each managed path:
 
 - `symlink`: should point back to the repo; drift = wrong/missing link
@@ -161,6 +163,7 @@ Rule of thumb: `~/.claude/skills/<name>` being a **symlink** means the `claude-s
 Hooks enforced on every commit:
 
 - **gitleaks**: secret scanning of the staged diff (hardcoded credentials, tokens, keys). `always_run`, so `apps/claude/CLAUDE.md` is covered too. That diff is empty in CI, so the workflow also runs `gitleaks-all` (manual stage), which scans every file
+- **no-automode**: refuses an `autoMode` block in the staged `apps/claude/settings.json`
 - **shellcheck**: shell script linting, severity `warning`. Excludes zsh files matching `(^|/)\.zsh`.
 - **shfmt**: shell formatting, 4-space indent, `-ci -bn -sr`. Same zsh exclusion as shellcheck.
 - **markdownlint**: `--fix`, config `config/.markdownlint.json`. Requires H1 as first line, single H1 per file, and language on all fenced code blocks (use `text` for file trees). `MD060` (table column alignment) is off: compact tables are fine.
