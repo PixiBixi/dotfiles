@@ -34,3 +34,6 @@ jobs:
           prek-version: 'v0.6.1'
           # The action skips verification for versions missing from its bundled checksums: bump with prek-version.
           sha256: '4b227c3b6c6d0cba663971b1e0ad5a9c10eae0cc40bf5690778201e08be5c9b5'
+
+      - name: Scan all files for secrets
+        run: prek run gitleaks-all --hook-stage manual

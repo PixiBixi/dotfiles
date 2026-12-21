@@ -33,6 +33,13 @@ repos:
       - id: gitleaks
         # The global exclude would skip a commit touching only CLAUDE.md, which is public.
         always_run: true
+      # The hook above reads the staged diff, empty in CI: this one scans every file there.
+      - id: gitleaks
+        alias: gitleaks-all
+        name: Detect hardcoded secrets in all files
+        entry: gitleaks dir --redact --verbose .
+        always_run: true
+        stages: [manual]
 
   # Shell script validation and formatting
   - repo: https://github.com/shellcheck-py/shellcheck-py

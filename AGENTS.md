@@ -160,7 +160,7 @@ Rule of thumb: `~/.claude/skills/<name>` being a **symlink** means the `claude-s
 
 Hooks enforced on every commit:
 
-- **gitleaks**: secret scanning of the staged diff (hardcoded credentials, tokens, keys). `always_run`, so `apps/claude/CLAUDE.md` is covered too
+- **gitleaks**: secret scanning of the staged diff (hardcoded credentials, tokens, keys). `always_run`, so `apps/claude/CLAUDE.md` is covered too. That diff is empty in CI, so the workflow also runs `gitleaks-all` (manual stage), which scans every file
 - **shellcheck**: shell script linting, severity `warning`. Excludes zsh files matching `(^|/)\.zsh`.
 - **shfmt**: shell formatting, 4-space indent, `-ci -bn -sr`. Same zsh exclusion as shellcheck.
 - **markdownlint**: `--fix`, config `config/.markdownlint.json`. Requires H1 as first line, single H1 per file, and language on all fenced code blocks (use `text` for file trees). `MD060` (table column alignment) is off: compact tables are fine.
