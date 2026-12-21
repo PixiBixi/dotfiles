@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Close Chrome tabs of merged/closed GitLab MRs, passed CI jobs/pipelines and done Jira tickets (discarded tabs included). -n: dry run.
+# Close Chrome and Ardia tabs (whichever is running) of merged/closed GitLab MRs, passed CI jobs/pipelines and done Jira tickets (discarded tabs included). -n: dry run.
 set -euo pipefail
 
 re_gitlab='^(https://[^/]+/.+/-/(merge_requests|jobs|pipelines)/[0-9]+)'
@@ -61,8 +61,19 @@ else
     c_blue='' c_red='' c_green='' c_yellow='' c_dim='' c_bold='' c_off=''
 fi
 
-tab_urls=$(
-    osascript << 'EOF'
+# A browser is used only when already running: osascript would otherwise launch Chrome.
+chrome_on=false ardia_on=false
+pgrep -qx "Google Chrome" && chrome_on=true
+if command -v ardia > /dev/null && ardia call windows --json --timeout 5 > /dev/null 2>&1; then ardia_on=true; fi
+if ! $chrome_on && ! $ardia_on; then
+    echo "Neither Chrome nor Ardia is running."
+    exit 0
+fi
+
+tab_rows='' ardia_tabs=''
+if $chrome_on; then
+    chrome_urls=$(
+        osascript << 'EOF'
 set out to ""
 tell application "Google Chrome"
   repeat with w in windows
@@ -73,12 +84,29 @@ tell application "Google Chrome"
 end tell
 return out
 EOF
-)
+    )
+    tab_rows=$(awk '{ print "chrome\t" $0 }' <<< "$chrome_urls")
+fi
+if $ardia_on; then
+    # "<tab id>\t<url>" for every window and profile, sleeping tabs included.
+    ardia_tabs=$(ardia call windows --json | jq -r '.[].tabs[] | [.id, .url] | @tsv')
+    tab_rows+=$'\n'$(awk -F'\t' '{ print "ardia\t" $2 }' <<< "$ardia_tabs")
+fi
+
+# True when the tab URL $1 is one of the base URLs that follow, or a sub-page of it.
+url_matches() {
+    local u=$1 p
+    shift
+    for p in "$@"; do
+        [[ $u == "$p" || $u == "$p"/* || $u == "$p"'#'* || $u == "$p"'?'* ]] && return 0
+    done
+    return 1
+}
 
 # bases keeps first-seen order without duplicates.
 bases=()
-declare -A seen=() board_tabs=()
-while IFS= read -r url; do
+declare -A seen=() board_tabs=() sources=()
+while IFS=$'\t' read -r browser url; do
     base=''
     if [[ $url =~ $re_gitlab ]] || [[ $url =~ $re_jira ]]; then
         base=${BASH_REMATCH[1]}
@@ -87,11 +115,14 @@ while IFS= read -r url; do
         base="${BASH_REMATCH[1]}/browse/${BASH_REMATCH[2]}"
         board_tabs[$base]+="$url"$'\n'
     fi
-    if [[ -n $base && -z ${seen[$base]:-} ]]; then
+    [[ -n $base ]] || continue
+    if [[ -z ${seen[$base]:-} ]]; then
         seen[$base]=1
         bases+=("$base")
     fi
-done <<< "$tab_urls"
+    # sources lists every browser holding the item, e.g. "chrome, ardia".
+    [[ ${sources[$base]:-} == *"$browser"* ]] || sources[$base]+="${sources[$base]:+, }$browser"
+done <<< "$tab_rows"
 if ((${#bases[@]} == 0)); then
     echo "No MR, CI or Jira tab open."
     exit 0
@@ -111,7 +142,7 @@ while IFS=$'\t' read -r kind group label ref title url; do
     ((${#ref} > ref_width)) && ref_width=${#ref}
     ((${#title} > 70)) && title="${title:0:69}…"
     key="$kind/$group"
-    rows[$key]+="$label"$'\t'"$ref"$'\t'"$title"$'\n'
+    rows[$key]+="$label"$'\t'"$ref"$'\t'"$title"$'\t'"${sources[$url]:-}"$'\n'
     if [[ $group == 'done' ]]; then
         to_close+=("$url")
         ((++done_count[$kind]))
@@ -130,15 +161,17 @@ for kind in mr ci jira; do
         mapfile -t sorted < <(printf '%s' "${rows[$key]}" | sort)
         for row in "${sorted[@]}"; do
             label=${row%%$'\t'*} rest=${row#*$'\t'}
-            ref=${rest%%$'\t'*} title=${rest#*$'\t'}
+            ref=${rest%%$'\t'*} rest=${rest#*$'\t'}
+            title=${rest%%$'\t'*} browsers=${rest#*$'\t'}
             case $group:$label in
                 done:closed) icon="✗" color=$c_red ;;
                 done:*) icon="✓" color=$c_blue ;;
                 open:*) icon="○" color=$c_green ;;
                 *) icon="?" color=$c_yellow ;;
             esac
-            printf "  %s%s %-*s%s  %s%-*s%s  %s\n" \
-                "$color" "$icon" "$label_width" "$label" "$c_off" "$c_bold" "$ref_width" "$ref" "$c_off" "$title"
+            printf "  %s%s %-*s%s  %s%-*s%s  %s  %s[%s]%s\n" \
+                "$color" "$icon" "$label_width" "$label" "$c_off" "$c_bold" "$ref_width" "$ref" "$c_off" "$title" \
+                "$c_dim" "$browsers" "$c_off"
         done
     done
 done
@@ -161,8 +194,10 @@ for url in "${to_close[@]}"; do
     close_urls+=("${extra[@]}")
 done
 
-closed_tabs=$(
-    osascript - "${close_urls[@]}" << 'EOF'
+closed_tabs=0
+if $chrome_on; then
+    closed_tabs=$(
+        osascript - "${close_urls[@]}" << 'EOF'
 on run argv
   set n to 0
   tell application "Google Chrome"
@@ -183,5 +218,17 @@ on run argv
   return n
 end run
 EOF
-)
+    )
+fi
+if $ardia_on; then
+    ids=()
+    while IFS=$'\t' read -r id url; do
+        [[ -n $id ]] || continue
+        if url_matches "$url" "${close_urls[@]}"; then ids+=("$id"); fi
+    done <<< "$ardia_tabs"
+    if ((${#ids[@]} > 0)); then
+        jq -n '[{op: "tab.close", tabs: $ARGS.positional}]' --args "${ids[@]}" | ardia apply --json > /dev/null
+        closed_tabs=$((closed_tabs + ${#ids[@]}))
+    fi
+fi
 printf '%s\n' "Closed ${c_bold}${closed_tabs}${c_off} tab(s) for ${summary}."
