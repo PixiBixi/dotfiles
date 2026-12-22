@@ -82,6 +82,34 @@ _kswitch() {
 compdef _kswitch kswitch
 compdef _kswitch kcx      # kcx switches context only → reuse the context completion
 
+# Completion for claude-cost. Keep in sync with the argparse options of apps/claude/bin/claude-cost.
+_claude-cost() {
+    if [[ $words[2] == config ]] && (( CURRENT > 2 )); then
+        local -a actions=('init:create or edit the config interactively' 'show:print the config' 'set:set one key')
+        case $CURRENT in
+            3) _describe 'action' actions ;;
+            4) [[ $words[3] == set ]] && compadd gcx_context datasource default_user subtitle ;;
+        esac
+        return
+    fi
+
+    local state
+    _arguments \
+        '(- *)'{-h,--help}'[show the help]' \
+        '(--split 1)--today[since 00:00 local time]' \
+        '(--user)--own[detailed view for default_user]' \
+        '(--own)--user=[detailed view for a login, without @domain]:login' \
+        '(--today)--split=[one row per day, with --own or --user]:split:(daily)' \
+        '(--today)1:window:->window'
+
+    if [[ $state == window ]]; then
+        local -a windows=('today:since 00:00 local time' '24h:rolling 24 hours (default)' '7d:rolling 7 days' '30d:rolling 30 days')
+        (( CURRENT == 2 )) && windows+=('config:init, show or set the config')
+        _describe -V 'window' windows
+    fi
+}
+compdef _claude-cost claude-cost
+
 # Alias generators for k8s context/namespace shortcuts (data lives in ~/.zsh_work):
 #   _kns  <alias> <namespace>            → switch ns <namespace>
 #   _kctx <alias> <context> <namespace>  → switch <context> && switch ns <namespace>
