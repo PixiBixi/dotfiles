@@ -14,6 +14,7 @@ make update-claude-skills # reinstall skillfish skills from upstream + re-bundle
 make update-claude-plugins # refresh marketplaces + update every marketplace-backed plugin
 make check               # dry-run of update-skills in the claude-skills clone
 make drift               # check drift between config/ and deployed $HOME files
+make test                # unit tests of apps/claude/bin/claude-cost
 make help                # list targets
 
 # Deploy / provision (idempotent)

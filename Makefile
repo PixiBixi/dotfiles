@@ -4,7 +4,7 @@ SKILLS_REPO := $(abspath $(ROOT_DIR)../claude-skills)
 
 .DEFAULT_GOAL := help
 
-.PHONY: help update update-brew update-krew-indexes update-skills update-claude-skills update-claude-plugins check drift
+.PHONY: help update update-brew update-krew-indexes update-skills update-claude-skills update-claude-plugins check drift test
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -51,6 +51,9 @@ update-claude-plugins: ## Refresh plugin marketplaces, then update each marketpl
 	@claude plugin list --json | python3 -c "import json,sys; [print(p['id']) for p in json.load(sys.stdin) if not p['id'].endswith('@skills-dir')]" | \
 		while read -r id; do claude plugin update "$$id" || echo "WARN: $$id failed to update" >&2; done
 	@echo "Done. Restart Claude Code to load the new versions."
+
+test: ## Run the claude-cost unit tests (no network)
+	@uv run --no-project --with pytest --with rich pytest -q -p no:cacheprovider $(ROOT_DIR)apps/claude/tests
 
 check: ## Show skills diffs in the claude-skills clone without modifying files (dry-run)
 	@$(MAKE) -C $(SKILLS_REPO) check

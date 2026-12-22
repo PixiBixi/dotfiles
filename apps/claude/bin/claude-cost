@@ -5,13 +5,14 @@
 # ///
 """claude-cost: Claude Code usage per user, from the OTel metrics in a Grafana Prometheus datasource.
 
-Usage: claude-cost [WINDOW] [--user LOGIN | --own] [--split daily]
+Usage: claude-cost [WINDOW | --today] [--user LOGIN | --own] [--split daily]
        claude-cost config init | show | set KEY VALUE
   no --user  one row per user (cost, tokens, active hours)
   --user     detailed view for that login (without @domain)
   --own      same, for default_user from the config
   --split daily  with --user/--own: one row per day (cost, tokens, time, LOC, commits, PRs)
-  WINDOW     24h (default), 7d, 30d...
+  WINDOW     24h (default), 7d, 30d..., or today (since 00:00 local time)
+  --today    same as WINDOW = today
 
 Every figure is the growth of the per-session counters inside the window, so the
 summary, the team table and the daily rows add up.
@@ -50,6 +51,7 @@ CONFIG_KEYS = {
 }
 REQUIRED = ("gcx_context", "datasource")
 UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
+TODAY = "today"  # calendar day so far, local time
 MAX_WORKERS = 10
 CFG: dict = {}  # filled once by load_config(), read-only afterwards
 Q = '"'
@@ -187,8 +189,33 @@ def run_all(queries: dict[str, tuple]) -> dict[str, list[dict]]:
         pool.shutdown(wait=True, cancel_futures=True)
 
 
+@functools.cache  # one value per run: every query of "today" must share the same start
 def window_seconds(window: str) -> int:
+    if window == TODAY:
+        now = datetime.now()
+        midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        return max(int(now.timestamp() - midnight.timestamp()), 1)
     return int(window[:-1]) * UNITS[window[-1]]
+
+
+def window_days(window: str) -> int:
+    """Number of UTC calendar days a window is shown as, today included."""
+    return math.ceil(window_seconds(window) / 86400)
+
+
+def daily_bounds(window: str, now: float) -> tuple[int, int]:
+    """First and last 00:00 UTC stamps of the daily rows. A stamp closes the day before it."""
+    last = (int(now) // 86400 + 1) * 86400
+    return last - (window_days(window) - 1) * 86400, last
+
+
+def window_range(window: str) -> str:
+    """PromQL duration of a window."""
+    return f"{window_seconds(window)}s" if window == TODAY else window
+
+
+def window_label(window: str) -> str:
+    return "today since 00:00" if window == TODAY else f"last {window}"
 
 
 def user_matcher(user: str) -> str:
@@ -203,11 +230,13 @@ def series(metric: str, matchers: list[str], rng: str, offset: str = "") -> str:
 def delta(metric: str, matchers: list[str], rng: str) -> str:
     """Growth of the per-session counters over rng: value now minus value one window ago.
 
-    A session that started inside the window counts from zero. A session idle for more
-    than one full window and resumed inside it is counted from zero too (rare, overstates).
+    A session that started inside the window counts from zero. The baseline looks back at
+    least 1d, or a short window would count a session idle since yesterday in full. A session
+    idle for longer than that and resumed inside it is counted from zero too (rare, overstates).
     """
     cur = f"max_over_time({series(metric, matchers, rng)})"
-    prev = f"max_over_time({series(metric, matchers, rng, f' offset {rng}')})"
+    back = rng if window_seconds(rng) >= 86400 else "1d"
+    prev = f"max_over_time({series(metric, matchers, back, f' offset {rng}')})"
     return f"({cur} - ({prev} or ({cur} * 0)))"
 
 
@@ -347,13 +376,13 @@ def team_queries(window: str) -> dict[str, tuple]:
     metrics = {
         "cost": ("cost_usage_USD_total", []),
         "tok": ("token_usage_tokens_total", ["type=~" + Q + "input|output" + Q]),
-        "time": ("active_time_seconds_total", []),
+        "time": ("active_time_seconds_total", [typed("type", "user")]),
     }
     if window_seconds(window) <= SLICE_ABOVE:
-        return {k: (f"sum by (user_email) ({delta(m, mt, window)})",) for k, (m, mt) in metrics.items()}
+        return {k: (f"sum by (user_email) ({delta(m, mt, window_range(window))})",) for k, (m, mt) in metrics.items()}
     now = datetime.now(timezone.utc)
     mid = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    days = math.ceil(window_seconds(window) / 86400)
+    days = window_days(window)
     out: dict[str, tuple] = {}
     for k, (m, mt) in metrics.items():
         # Full UTC days ending at each midnight, plus today since 00:00 UTC.
@@ -379,13 +408,15 @@ def merge_slices(res: dict[str, list[dict]]) -> dict[str, list[dict]]:
 
 
 def team_view(window: str) -> None:
+    sliced = window_seconds(window) > SLICE_ABOVE
+    label = f"last {window_days(window)} UTC days, today included" if sliced else window_label(window)
     with console.status(f"[cyan]Querying Prometheus ({window})..."):
         res = merge_slices(run_all(team_queries(window)))
     cost = {k: v for k, v in grouped(res["cost"], "user_email") if v > 0.005}
     tok = dict(grouped(res["tok"], "user_email"))
     hrs = {k: v / 3600 for k, v in grouped(res["time"], "user_email")}
     if not cost:
-        sys.exit(f"no data for window {window}")
+        sys.exit(f"no data for {window_label(window)}")
     top = max(cost.values())
     total = sum(cost.values())
 
@@ -407,7 +438,7 @@ def team_view(window: str) -> None:
     table.add_section()
     table.add_row("", Text(f"{len(cost)} users", style="bold"), Text(money(total), style="bold green"), "", "",
                   f"{sum(tok.get(u, 0) for u in cost) / 1e6:.1f} M", f"{sum(hrs.get(u, 0) for u in cost):.1f} h")
-    console.print(Panel(table, title=f"[bold]Claude Code usage[/] · last {window}", subtitle=CFG.get("subtitle", ""),
+    console.print(Panel(table, title=f"[bold]Claude Code usage[/] · {label}", subtitle=CFG.get("subtitle", ""),
                         border_style="magenta", expand=False))
 
 
@@ -431,15 +462,17 @@ def fetch_user(window: str, user: str) -> dict[str, list[dict]]:
     now = int(time.time())
     span = max(window_seconds(window), 7 * 86400)  # the sparkline wants at least a week of context
     daily_range = ("--from", str(now - span), "--to", str(now + 86400), "--step", "1d")
-    prev_at = datetime.fromtimestamp(now - window_seconds(window), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # Today compares with yesterday up to the same time, a rolling window with the one before it.
+    prev_shift = 86400 if window == TODAY else window_seconds(window)
+    prev_at = datetime.fromtimestamp(now - prev_shift, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    def d(metric: str, extra: list[str] | None = None, rng: str = window) -> str:
+    def d(metric: str, extra: list[str] | None = None, rng: str = window_range(window)) -> str:
         return delta(metric, m + (extra or []), rng)
 
     queries = {
         # One query for cost, model, source and session: split client-side.
         "cost": (f"sum by (session_id, model, query_source) ({d('cost_usage_USD_total')})",),
-        # Same expression evaluated one window ago: the previous period of equal length.
+        # Same expression evaluated at prev_at: the previous period of equal length.
         "cost_prev": (f"sum by (model) ({d('cost_usage_USD_total')})", "--time", prev_at),
         "skill": (f"sum by (skill_name) ({d('cost_usage_USD_total', ['skill_name!=' + Q + Q])})",),
         "plugin": (f"sum by (plugin_name) ({d('cost_usage_USD_total', ['plugin_name!=' + Q + Q])})",),
@@ -471,7 +504,7 @@ def compare_text(cost: float, prev: float, window: str, by_model: dict[str, floa
     sign = "+" if diff >= 0 else "-"
     style = "red" if diff > 0 else "green" if diff < 0 else "grey70"
     shown = f"{sign}${abs(diff):,.2f}" + (f" ({sign}{abs(diff) / prev * 100:.0f}%)" if prev > 0 else "")
-    rows = [(f"vs previous {window}", Text(shown, style=style))]
+    rows = [("vs yesterday, same time" if window == TODAY else f"vs previous {window}", Text(shown, style=style))]
     moves = {k: by_model.get(k, 0.0) - prev_by_model.get(k, 0.0) for k in set(by_model) | set(prev_by_model)}
     if moves and diff != 0:
         model, move = max(moves.items(), key=lambda kv: abs(kv[1]))
@@ -503,7 +536,7 @@ def summary_panel(r: dict[str, list[dict]], sessions: list[tuple[str, float]], w
     s = Table.grid(padding=(0, 2), expand=expand)
     s.add_column(style="grey70")
     s.add_column(justify="right", style="bold")
-    s.add_row(f"Total cost (rolling {window})", Text(money(cost), style="bold green"))
+    s.add_row("Total cost (today)" if window == TODAY else f"Total cost (rolling {window})", Text(money(cost), style="bold green"))
     for label, text in compare_text(cost, sum(prev_by_model.values()), window, by_model, prev_by_model):
         s.add_row(label, text)
     if days:
@@ -549,7 +582,7 @@ def card_panel(card: Card, height: int | None) -> Panel:
 
 
 def build_cards(r: dict[str, list[dict]], sessions: list[tuple[str, float]],
-                infos: dict[str, SessionInfo | None], window: str) -> list[Card]:
+                infos: dict[str, SessionInfo | None]) -> list[Card]:
     cards: list[Card] = []
 
     def add(title: str, color: str, pairs: list[tuple[str, float]], limit: int = 8, **kw: object) -> None:
@@ -620,8 +653,8 @@ NARROW_BELOW = 120
 def render_user(window: str, user: str, r: dict[str, list[dict]], infos: dict[str, SessionInfo | None],
                 sessions: list[tuple[str, float]]) -> None:
     narrow = console.width < NARROW_BELOW
-    body = user_layout(summary_panel(r, sessions, window, expand=narrow), build_cards(r, sessions, infos, window), narrow)
-    console.print(Panel(body, title=f"[bold]Claude Code · {user}[/] · rolling last {window}",
+    body = user_layout(summary_panel(r, sessions, window, expand=narrow), build_cards(r, sessions, infos), narrow)
+    console.print(Panel(body, title=f"[bold]Claude Code · {user}[/] · {"" if window == TODAY else "rolling "}{window_label(window)}",
                         subtitle=CFG.get("subtitle", ""), border_style="magenta", expand=True))
 
 
@@ -636,12 +669,11 @@ def user_view(window: str, user: str) -> None:
 
 # ── daily split ─────────────────────────────────────────────────────────────
 def daily_table(window: str, user: str) -> None:
-    """One row per rolling 24h step, same per-day expression as the summary (rng = 1d)."""
+    """One row per UTC calendar day, same per-day expression as the summary (rng = 1d)."""
     m = [user_matcher(user)]
-    now = int(time.time())
-    # Grafana snaps range queries to step boundaries: points land on 00:00 UTC and each one
-    # closes the UTC day before it. The end is pushed to tomorrow 00:00 to get today so far.
-    rng = ("--from", str(now - window_seconds(window)), "--to", str(now + 86400), "--step", "1d")
+    # Grafana snaps range queries to step boundaries: both ends must be 00:00 UTC, or it adds days.
+    first_stamp, last_stamp = daily_bounds(window, time.time())
+    rng = ("--from", str(first_stamp), "--to", str(last_stamp), "--step", "1d")
 
     def d(metric: str) -> str:
         return delta(metric, m, "1d")
@@ -714,11 +746,17 @@ def main() -> None:
         return
     ap = argparse.ArgumentParser(description="Claude Code usage per user from OTel metrics in Grafana",
                                  epilog="claude-cost config init | show | set KEY VALUE")
-    ap.add_argument("window", nargs="?", default="24h", help="24h (default), 7d, 30d...")
+    ap.add_argument("window", nargs="?", help="24h (default), 7d, 30d..., or today (since 00:00 local time)")
+    ap.add_argument("--today", action="store_true", help="same as the window today")
     ap.add_argument("--user", help="login without @domain: detailed view for that user")
     ap.add_argument("--own", action="store_true", help="detailed view for default_user from the config")
     ap.add_argument("--split", choices=["daily"], help="with --user/--own: one row per day")
     args = ap.parse_args()
+    if args.today and args.window not in (None, TODAY):
+        sys.exit("--today and a window are exclusive")
+    args.window = TODAY if args.today else args.window or "24h"
+    if args.split and args.window == TODAY:
+        sys.exit("--split needs a window in days (ex: 7d), not today")
     load_config()
     if args.own:
         if args.user:
@@ -726,8 +764,8 @@ def main() -> None:
         args.user = CFG.get("default_user") or sys.exit("no default_user: claude-cost config set default_user <login>")
     if args.split and not args.user:
         sys.exit("--split needs --user or --own")
-    if not re.fullmatch(r"\d+[smhdw]", args.window):
-        sys.exit(f"invalid window: {args.window} (ex: 24h, 7d)")
+    if args.window != TODAY and not re.fullmatch(r"0*[1-9]\d*[smhdw]", args.window):
+        sys.exit(f"invalid window: {args.window} (ex: 24h, 7d, today)")
     if args.user and not re.fullmatch(r"[A-Za-z0-9._-]+", args.user):
         sys.exit(f"invalid user: {args.user}")
     if args.user and args.split == "daily":
