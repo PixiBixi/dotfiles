@@ -90,7 +90,7 @@ It checks the Claude Code plugins against `apps/claude/settings.json`, the safet
 - `SCRIPT_DIR`: the `scripts/` directory
 - `REPO_DIR`: the repo root (`SCRIPT_DIR/..`)
 
-All file references use `${REPO_DIR}/config/...`, `${REPO_DIR}/packages/...`, etc. The script is idempotent: each function checks for existing installations before acting. `setup_claude()` deploys `apps/claude/CLAUDE.md` + `settings.json` + `keybindings.json` to `~/.claude/`; `install_claude_plugins()` (step `claude-plugins`) adds every marketplace of `extraKnownMarketplaces` and installs every `enabledPlugins` entry set to `true`, so `settings.json` is the single plugin list (a marketplace missing from it, like the private `equativ-plugins`, must be added by hand first); `setup_rtk()` only checks that rtk is installed: the PreToolUse hook is the versioned `apps/claude/hooks/rtk-guard.sh`, which wraps `rtk hook claude` and strips its `allow` in auto mode. Never run `rtk init --global`: it replaces that hook with the raw `rtk hook claude` (auto-approves every Bash command, skipping the auto mode check), migrates any `~/.claude/hooks/rtk-rewrite.sh` it finds, and adds `@RTK.md` to `CLAUDE.md`.
+All file references use `${REPO_DIR}/config/...`, `${REPO_DIR}/packages/...`, etc. The script is idempotent: each function checks for existing installations before acting. `setup_claude()` deploys `apps/claude/CLAUDE.md` + `settings.json` + `keybindings.json` to `~/.claude/`; `install_claude_plugins()` (step `claude-plugins`) adds every marketplace of `extraKnownMarketplaces` and installs every `enabledPlugins` entry set to `true`, so `settings.json` is the single plugin list (a marketplace missing from it, like the private `equativ-plugins`, must be added by hand first); `setup_rtk()` only checks that rtk is installed: the PreToolUse hook is the versioned `apps/claude/hooks/rtk-guard.sh`, which wraps `rtk hook claude` and passes through in auto mode. Never run `rtk init --global`: it replaces that hook with the raw `rtk hook claude` (auto-approves every Bash command, skipping the auto mode check), migrates any `~/.claude/hooks/rtk-rewrite.sh` it finds, and adds `@RTK.md` to `CLAUDE.md`.
 
 ## apps/claude/hooks
 
@@ -103,7 +103,7 @@ Every hook exits 0 on a missing or malformed config and falls back to its built-
 | `session-allow.sh` | PermissionRequest | Per-session prefix allowlist behind an osascript dialog (Session / Once / Deny / Claude), TTL 12h |
 | `wiki-sync.sh` | SessionEnd | Runs `/openwiki:wiki update` detached, commits and pushes `openwiki/` on the default branch only |
 | `bash-shape-guard.sh` | PreToolUse `Bash` | Denies the command shapes banned in `CLAUDE.md`: inline shell function, CLI held in a variable, foreground poll loop |
-| `rtk-guard.sh` | PreToolUse `Bash` | Wraps `rtk hook claude`, strips its `allow` in auto mode |
+| `rtk-guard.sh` | PreToolUse `Bash` | Wraps `rtk hook claude`, passes through in auto mode |
 | `cli-skill-nudge.sh` | PreToolUse `Bash` (`gcx`, `jira`, `confluence`) | Names the skill to load before driving that CLI, once per session |
 | `local-source-redirect.sh` | PreToolUse `WebFetch` | Denies fetching GitHub/GitLab code over the web, points to the local clone |
 | `skill-nudge.sh` | UserPromptSubmit | Names the skill matching a pasted URL |
