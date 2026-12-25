@@ -305,7 +305,15 @@ config.color_scheme = 'Tokyo Night'
 config.colors = {
     tab_bar = {
         active_tab = { fg_color = '#073642', bg_color = '#2aa198' }
-    }
+    },
+    -- Search / copy mode matches: the scheme default is a dim blue, unreadable over the translucent background.
+    copy_mode_active_highlight_bg = { Color = '#ff9e64' },
+    copy_mode_active_highlight_fg = { Color = '#1a1b26' },
+    copy_mode_inactive_highlight_bg = { Color = '#e0af68' },
+    copy_mode_inactive_highlight_fg = { Color = '#1a1b26' },
+    -- Enter in search mode selects the match, so the selection colors take over from the highlight.
+    selection_bg = '#7aa2f7',
+    selection_fg = '#1a1b26',
 }
 config.window_background_opacity = 0.85
 config.macos_window_background_blur = 30
