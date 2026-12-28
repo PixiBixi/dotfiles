@@ -48,8 +48,11 @@ update-claude-skills: ## Reinstall each skillfish-managed skill from upstream â†
 
 update-claude-plugins: ## Refresh plugin marketplaces, then update each marketplace-backed Claude plugin
 	@claude plugin marketplace update
-	@claude plugin list --json | python3 -c "import json,sys; [print(p['id']) for p in json.load(sys.stdin) if not p['id'].endswith('@skills-dir')]" | \
-		while read -r id; do claude plugin update "$$id" || echo "WARN: $$id failed to update" >&2; done
+	@# @skills-dir and @builtin have no marketplace. A project install only updates from its own directory.
+	@claude plugin list --json | jq -r '.[] | select(.id | test("@(skills-dir|builtin)$$") | not) | [.id, .scope, .projectPath // "."] | @tsv' | \
+		while IFS="$$(printf '\t')" read -r id scope dir; do \
+			(cd "$$dir" && claude plugin update "$$id" --scope "$$scope" < /dev/null) || echo "WARN: $$id ($$scope) failed to update" >&2; \
+		done
 	@echo "Done. Restart Claude Code to load the new versions."
 
 test: ## Run the claude-cost unit tests (no network)
