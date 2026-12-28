@@ -189,6 +189,12 @@
             "command": "$HOME/.claude/hooks/cli-skill-nudge.sh",
             "if": "Bash(confluence *)",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/cli-skill-nudge.sh",
+            "if": "Bash(glab api *discussions*)",
+            "timeout": 5
           }
         ]
       },

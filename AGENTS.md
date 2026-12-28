@@ -105,7 +105,7 @@ Every hook exits 0 on a missing or malformed config and falls back to its built-
 | `wiki-sync.sh` | SessionEnd | Runs `/openwiki:wiki update` detached, commits and pushes `openwiki/` on the default branch only |
 | `bash-shape-guard.sh` | PreToolUse `Bash` | Denies the command shapes banned in `CLAUDE.md`: inline shell function, CLI held in a variable, foreground poll loop |
 | `rtk-guard.sh` | PreToolUse `Bash` | Wraps `rtk hook claude`, passes through in auto mode |
-| `cli-skill-nudge.sh` | PreToolUse `Bash` (`gcx`, `jira`, `confluence`) | Names the skill to load before driving that CLI, once per session |
+| `cli-skill-nudge.sh` | PreToolUse `Bash` (`gcx`, `jira`, `confluence`, `glab api` on MR discussions) | Names the skill to load before driving that CLI, once per session |
 | `local-source-redirect.sh` | PreToolUse `WebFetch` | Denies fetching GitHub/GitLab code over the web, points to the local clone |
 | `skill-nudge.sh` | UserPromptSubmit | Names the skill matching a pasted URL |
 | `ticket-rename.sh` | UserPromptSubmit | Renames the session to the first Jira key typed, once |
