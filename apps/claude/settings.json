@@ -369,7 +369,6 @@
     "openwiki@openwiki-cc": true,
     "security-guidance@claude-plugins-official": false,
     "claude-security@claude-plugins-official": false,
-    "gaia-review@equativ-plugins": false,
     "n8n-ops@equativ-plugins": false,
     "tickler@tickler": true
   },
