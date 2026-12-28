@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Close Chrome and Ardia tabs (whichever is running) of merged/closed GitLab MRs, passed CI jobs/pipelines and done Jira tickets (discarded tabs included). -n: dry run.
+# Close Chrome and Ardia tabs (whichever is running) of merged/closed GitLab MRs, passed CI jobs/pipelines done Jira tickets (discarded tabs included) and duplicate tabs. -n: dry run.
 set -euo pipefail
 
 re_gitlab='^(https://[^/]+/.+/-/(merge_requests|jobs|pipelines)/[0-9]+)'
@@ -51,9 +51,6 @@ check_one() {
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$kind" "$group" "$label" "$ref" "$title" "$url"
 }
 
-dry_run=false
-[[ ${1:-} == "-n" ]] && dry_run=true
-
 if [[ -t 1 ]]; then
     c_blue=$'\e[34m' c_red=$'\e[31m' c_green=$'\e[32m' c_yellow=$'\e[33m'
     c_dim=$'\e[2m' c_bold=$'\e[1m' c_off=$'\e[0m'
@@ -68,6 +65,73 @@ if command -v ardia > /dev/null && ardia call windows --json --timeout 5 > /dev/
 if ! $chrome_on && ! $ardia_on; then
     echo "Neither Chrome nor Ardia is running."
     exit 0
+fi
+
+dry_run=false
+[[ ${1:-} == "-n" ]] && dry_run=true
+
+# Duplicates (exact same URL) go first, within one browser: active and pinned tabs are never closed.
+dup_tabs=0
+if $chrome_on; then
+    # AppleScript does not expose pinned tabs; they sit leftmost, so keeping the first copy spares them.
+    dup_tabs=$(
+        osascript - "$dry_run" << 'EOF'
+on run argv
+  set dry to (item 1 of argv) is "true"
+  set n to 0
+  set seen to {}
+  tell application "Google Chrome"
+    repeat with w in windows
+      set end of seen to (mode of w) & " " & (URL of active tab of w)
+    end repeat
+    repeat with w in windows
+      set m to mode of w
+      set a to active tab index of w
+      set urls to URL of tabs of w
+      set doomed to {}
+      repeat with i from 1 to count of urls
+        if i is not a then
+          set k to m & " " & item i of urls
+          considering case
+            if seen contains k then
+              set end of doomed to i
+            else
+              set end of seen to k
+            end if
+          end considering
+        end if
+      end repeat
+      if not dry then
+        repeat with j from (count of doomed) to 1 by -1
+          close tab (item j of doomed) of w
+        end repeat
+      end if
+      set n to n + (count of doomed)
+    end repeat
+  end tell
+  return n
+end run
+EOF
+    )
+fi
+if $ardia_on; then
+    # One copy per profile survives: an active or pinned one if any, else a grouped, awake one.
+    mapfile -t dup_ids < <(ardia tabs --flat --json | jq -r '
+        def kept: .active or .pinned;
+        map(select(.url != "")) | group_by([.profile, .url])[] | select(length > 1)
+        | if any(.[]; kept) then map(select(kept | not)) else sort_by([.group == null, .asleep, .index])[1:] end
+        | .[].id')
+    if ((${#dup_ids[@]} > 0)); then
+        $dry_run || jq -n '[{op: "tab.close", tabs: $ARGS.positional}]' --args "${dup_ids[@]}" | ardia apply --json > /dev/null
+        dup_tabs=$((dup_tabs + ${#dup_ids[@]}))
+    fi
+fi
+if ((dup_tabs > 0)); then
+    if $dry_run; then
+        echo "Dry run: $dup_tabs duplicate tab(s) to close."
+    else
+        echo "Closed $dup_tabs duplicate tab(s)."
+    fi
 fi
 
 tab_rows='' ardia_tabs=''

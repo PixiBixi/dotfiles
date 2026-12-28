@@ -29,7 +29,7 @@ make help                # list targets
 # Run a Terragrunt command per impacted unit, with readable output
 tg-run [<command>] [<unit dir>...]
 
-# Close Chrome tabs of merged/closed GitLab MRs, passed CI jobs/pipelines and done Jira tickets (-n: dry run)
+# Close Chrome tabs of merged/closed GitLab MRs, passed CI jobs/pipelines done Jira tickets, plus duplicate tabs (-n: dry run)
 close-done-tabs [-n]
 
 # Fast-forward pull of every git repo under a dir, one live status line per repo

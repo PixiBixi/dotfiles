@@ -155,7 +155,7 @@ Déployées sur le `$PATH` depuis [`config/.local/bin/`](config/.local/bin/).
 |---|---|
 | [`tg-run`](#tg-run) | Runner Terragrunt à sortie lisible |
 | [`helm-charts-update`](#helm-charts-update) | Passe les charts Helm locaux à la dernière version |
-| [`close-done-tabs`](#close-done-tabs) | Ferme les onglets Chrome et Ardia des MR, jobs CI et tickets Jira terminés |
+| [`close-done-tabs`](#close-done-tabs) | Ferme les onglets Chrome et Ardia des MR, jobs CI et tickets Jira terminés, et les doublons |
 | [`pullparallel`](#pullparallel) | Pull fast-forward de tous les repos d'un dossier, une ligne de statut par repo |
 | [`wezterm-claude-picker`](#wezterm) | Sélecteur fzf des sessions Claude de toutes les fenêtres (`Cmd+P`) |
 | [`wezterm-pane-picker`](#wezterm) | Sélecteur fzf des panes WezTerm (sans raccourci) |
@@ -197,6 +197,7 @@ Lit les onglets de Chrome et d'Ardia (déchargés compris, seuls ceux qui tourne
 | MR GitLab (sous-pages comprises) | `merged` ou `closed` | `gitlab.com/<group>/<project>/-/merge_requests/42/diffs` |
 | Job ou pipeline GitLab CI | `passed` | `gitlab.com/<group>/<project>/-/jobs/123` |
 | Ticket Jira, ou board avec `selectedIssue` | catégorie `done` | `<site>.atlassian.net/browse/PE-123` |
+| Doublon (URL identique, même navigateur) | toujours, sauf onglet actif ou épinglé | n'importe quelle page |
 
 ```bash
 close-done-tabs -n   # dry run : liste par état, ne ferme rien
