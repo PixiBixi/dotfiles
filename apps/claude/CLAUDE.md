@@ -4,6 +4,7 @@
 
 - **Always respond in French** unless the user writes in another language. A context summary or compaction does not change this: the next reply is still French
 - Slack messages follow the language of the conversation they land in (read its last messages first). Other text I will relay to developers or post (a dev thread, an upstream issue) is written in English from the first draft. After "en anglais stp", stay in English for the rest of the session
+- A DM to anyone already messaged that day gets no greeting and new wording: read the thread first and continue it like an ongoing conversation
 - Code, commits, technical documentation and every tracker write (Jira tickets and comments, MR descriptions, review comments) stay in English: draft them in English before the approval gate, not after
 
 ## Role & Mindset
